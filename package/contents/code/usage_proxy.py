@@ -659,7 +659,7 @@ def antigravity_bucket_kind(bucket):
 
 def parse_antigravity(body):
     reading = {"scoped": []}
-    parsed_groups = []
+    unknown_scoped = []
     for raw_group in sequence(body.get("groups")):
         group = record(raw_group)
         buckets = [record(row) for row in sequence(group.get("buckets")) if isinstance(row, dict) and row.get("disabled") is not True]
@@ -687,34 +687,16 @@ def parse_antigravity(body):
                 session_seen = True
                 if candidate and session_win is None:
                     session_win = candidate
-        if week_seen or session_seen:
-            parsed_groups.append((key, label, week_id, week_win, week_seen, session_win, session_seen))
-
-    primary = next((item for item in parsed_groups if item[0] == "gemini" and (item[3] or item[5])), None)
-    if primary is None:
-        primary = next((item for item in parsed_groups if item[3] or item[5]), None)
-    if primary is None:
-        return reading
-
-    _, primary_label, _, primary_week, _, primary_session, primary_session_seen = primary
-    if primary_week:
-        reading["weekly"] = {**primary_week, "label": primary_label}
-        if primary_session:
-            reading["session"] = primary_session
-        elif primary_session_seen:
-            reading["sessionUnknown"] = True
-        else:
-            reading["_sessionAbsent"] = True
-    elif primary_session:
-        reading["weekly"] = {**primary_session, "label": primary_label}
-        reading["_sessionAbsent"] = True
-
-    unknown_scoped = []
-    for item in parsed_groups:
-        if item is primary:
-            continue
-        key, label, week_id, week_win, week_seen, _, _ = item
-        if week_win:
+        if key == "gemini":
+            if week_win:
+                reading.setdefault("weekly", {**week_win, "label": label, "id": "gemini-weekly"})
+            if session_win:
+                reading.setdefault("session", session_win)
+            elif session_seen:
+                reading["sessionUnknown"] = True
+            elif week_win:
+                reading["_sessionAbsent"] = True
+        elif week_win:
             scoped_window(reading["scoped"], label, week_win, week_id)
         elif week_seen:
             unknown_scoped.append(week_id or f"{key}-weekly")

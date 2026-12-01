@@ -6,6 +6,12 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Antigravity’s outer ring shows only the Gemini weekly quota. When Gemini’s
+  reading is unavailable, the Claude & GPT quota still appears on the inner
+  ring and in the popup.
+
 ## [0.5.2] - 2026-11-23
 
 ### Fixed

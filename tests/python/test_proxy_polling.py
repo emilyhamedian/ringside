@@ -756,3 +756,30 @@ class ProxyPolling(Isolated):
         self.assertEqual(report["weekly"]["percent"], 40)
         self.assertEqual(report["scoped"][0]["percent"], 60)
         self.assertEqual([a["credits"]["balance"]["amount"] for a in report["accounts"]], [1250, 500])
+
+    def test_antigravity_pool_keeps_a_missing_gemini_week_separate(self):
+        first = self.backend.Credential("antigravity", "ag-fp-a", "ag-a")
+        second = self.backend.Credential("antigravity", "ag-fp-b", "ag-b")
+        self.client.credentials.return_value = {"antigravity": [first, second]}
+        third_party = {"buckets": [{"bucketId": "3p-weekly", "remainingFraction": 0, "resetTime": NOW + 3600}]}
+        gemini = {"buckets": [
+            {"bucketId": "gemini-5h", "remainingFraction": 0.5, "resetTime": NOW + 1800},
+        ]}
+        self.client.usage.side_effect = lambda credential, now, **kwargs: self.backend.parse_antigravity({
+            "groups": [third_party, gemini] if credential == second else [third_party],
+        })
+
+        def report():
+            return self.run_main("--providers", "antigravity", "--proxy-url", usage.PROXY_URL)["providers"]["antigravity"]
+
+        partial = report()
+        self.assertEqual(partial["status"], "ok")
+        self.assertNotIn("weekly", partial)
+        self.assertEqual(partial["scoped"][0]["percent"], 100)
+        self.assertEqual(partial["session"]["percent"], 50)
+        gemini["buckets"].append({"bucketId": "gemini-weekly", "remainingFraction": 0.6, "resetTime": NOW + 7200})
+        self.now += usage.CACHE_TTL
+        current = report()
+        self.assertEqual(current["weekly"]["percent"], 40)
+        self.assertTrue(current["weekly"]["incomplete"])
+        self.assertEqual(current["scoped"][0]["percent"], 100)

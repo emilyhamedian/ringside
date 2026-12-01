@@ -3183,6 +3183,30 @@ TestRoot {
             });
         }
 
+        function test_antigravityWithoutGeminiWeek() {
+            const usage = monitor.usage;
+            const thirdParty = Object.assign({ id: "3p-weekly", label: "Claude & GPT" },
+                usage.window(100, 4 * 3600, [[6, 20], [0, 100]]));
+            usage.entries = { antigravity: { status: "ok", fetchedAt: usage.createdAt, scoped: [thirdParty] } };
+            const popup = load("antigravity");
+            const cell = cellComponent.createObject(loaders[0], { monitor: monitor, item: "antigravity" });
+
+            for (const gauge of [ring(popup), findChild(cell, "gauge")]) {
+                verify(!Number.isFinite(gauge.value));
+                compare(gauge.innerValue, 100);
+                tryVerify(() => gauge.innerDrawn);
+            }
+            compare(cell.lines.first, "–");
+            verify(cell.accessibleDescription.includes("Gemini weekly limit unavailable"));
+            verify(root.texts(popup).includes("Gemini weekly limit unavailable"));
+            const bars = rows(popup);
+            compare(bars.length, 1);
+            verify(bars[0].visible);
+            compare(bars[0].limit.label, "Claude & GPT");
+            verify(rowText(bars[0], root.localized("100%")));
+            verify(graph(popup).visible);
+        }
+
         // Kimi's limit is a month, and its popup says so throughout.
         function test_kimisMonth() {
             const u = monitor.usage;
