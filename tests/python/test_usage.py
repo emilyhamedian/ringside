@@ -2329,6 +2329,20 @@ class AntigravityDirect(Isolated):
         self.assertEqual(report["scoped"], [])
         self.assertEqual(len(report["extraSessions"]), 1)
 
+    def test_separate_gemini_group_does_not_supply_the_shared_quota(self):
+        body = fixture("antigravity_quota.json")
+        gemini, third_party = body["groups"]
+        argon = {"displayName": "Gemini 4 Argon", "buckets": [
+            dict(gemini["buckets"][0], bucketId="gemini-argon-wtu-weekly", remainingFraction=0.1),
+        ]}
+        for parse in (usage.parse_antigravity, usage.proxy_backend().parse_antigravity):
+            with self.subTest(parser=parse.__module__):
+                report = parse({"groups": [argon, gemini, third_party]})
+                self.assertEqual(report["weekly"]["percent"], 38)
+                self.assertEqual(report["session"]["percent"], 14)
+                self.assertEqual([limit["id"] for limit in report["scoped"]], ["3p-weekly"])
+                self.assertNotIn("weekly", parse({"groups": [argon, third_party]}))
+
     def test_missing_gemini_week_keeps_the_other_quota_scoped_and_cached(self):
         body = fixture("antigravity_quota.json")
         gemini, third_party = body["groups"]
@@ -2470,7 +2484,8 @@ class AntigravityDirect(Isolated):
         self.assertEqual(seen[0][0], usage.ANTIGRAVITY_QUOTA_URL)
         self.assertEqual(seen[0][1], "POST")
         self.assertEqual(seen[0][2]["Authorization"], "Bearer ya29.renewed")
-        self.assertEqual(seen[0][2]["User-agent"], usage.ANTIGRAVITY_USER_AGENT)
+        self.assertEqual(seen[0][2]["User-agent"],
+                         "antigravity/hub/2.24.0 (aidev_client; os_type=linux; arch=x64; cl=963137146)")
         self.assertIn("renewed", [e["kind"] for e in usage.EVENTS])
 
     def test_keyring_renewal_keeps_keyring_storage(self):

@@ -73,12 +73,12 @@ Nothing, until you turn on something that needs it.
   sign-in is for opencode.ai's Console. Each result is reused for five
   minutes, as for Kimi.
 - **Antigravity** sends your Antigravity sign-in only to Google's Antigravity
-  backend (`daily-cloudcode-pa.googleapis.com`). The requests identify
-  themselves as Antigravity (`antigravity/2.24.0 linux/amd64`), because the
-  endpoint rejects generic clients with HTTP 403 and omits Gemini quota
-  buckets for older client versions. When a one-hour access token expires and
-  `agy` is installed, Ringside asks `agy acp --stdio` to run `authenticate`
-  with `--disable-telemetry` and no prompt so `agy` refreshes its own token.
+  backend (`daily-cloudcode-pa.googleapis.com`). Quota checks use the
+  Antigravity hub client identity (`antigravity/hub/2.24.0`) so Google
+  includes Gemini quota buckets. Credit checks use the desktop client
+  identity (`antigravity/2.24.0 linux/amd64`). When a one-hour access token
+  expires and `agy` is installed, Ringside asks `agy acp --stdio` to run
+  `authenticate` with `--disable-telemetry` and no prompt so `agy` refreshes its own token.
   Each result is reused for five minutes.
 - **Remaining credits** are checked even when hidden. Claude's balance
   needs a request to `api.anthropic.com` and Antigravity's AI Credits balance

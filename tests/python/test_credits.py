@@ -603,10 +603,12 @@ class Credits(Isolated):
             fixture("antigravity_quota.json"),
             {"paidTier": {"availableCredits": [{"creditType": "GOOGLE_ONE_AI", "creditAmount": "1200"}]}},
         ]
-        with mock.patch.object(usage, "http_json", side_effect=replies):
+        with mock.patch.object(usage, "http_json", side_effect=replies) as requested:
             first = self.collect(1000, provider="antigravity", fetch=usage.antigravity_usage, eligible=("antigravity",))
             self.assertEqual(first["credits"]["balance"], {"amount": 1250, "currency": "", "precision": 0})
             self.assertFalse(first["credits"]["spent"])
+            url, headers, _ = requested.call_args.args
+            self.assertEqual((url, headers["User-Agent"]), (usage.ANTIGRAVITY_LOAD_URL, "antigravity/2.24.0 linux/amd64"))
             # Rotate access_token while keeping the same refresh_token: spent still detects the drop.
             token_path.write_text(json.dumps({
                 "token": {"access_token": "ya29.a2", "refresh_token": "1//stable-refresh", "expiry": "2099-01-01T00:00:00Z"}
