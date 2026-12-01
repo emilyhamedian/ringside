@@ -2329,6 +2329,48 @@ class AntigravityDirect(Isolated):
         self.assertEqual(report["scoped"], [])
         self.assertEqual(len(report["extraSessions"]), 1)
 
+    def test_missing_gemini_week_keeps_the_other_quota_scoped_and_cached(self):
+        body = fixture("antigravity_quota.json")
+        gemini, third_party = body["groups"]
+        third_party["buckets"][0]["remainingFraction"] = 0
+        third_party["buckets"][1]["disabled"] = True
+        now = usage.epoch_seconds(third_party["buckets"][0]["resetTime"]) - 3600
+        body["groups"] = [third_party]
+
+        read = mock.Mock(side_effect=lambda: usage.parse_antigravity(body))
+        fetchers = {"antigravity": read}
+        report = usage.collect(fetchers, now)["antigravity"]
+        self.assertEqual(report["status"], "ok")
+        self.assertNotIn("weekly", report)
+        self.assertNotIn("session", report)
+        limit, = report["scoped"]
+        self.assertEqual((limit["id"], limit["percent"], limit["history"]), ("3p-weekly", 100, [[now, 100]]))
+        self.assertEqual(usage.used_up(report, "antigravity"), limit)
+        self.assertEqual(usage.startable("antigravity", report), ["week"])
+        self.assertEqual(usage.collect(fetchers, now + 1)["antigravity"], report)
+        read.assert_called_once()
+
+        gemini["buckets"][0]["disabled"] = True
+        body["groups"] = [gemini, third_party]
+        partial = usage.parse_antigravity(body)
+        self.assertNotIn("weekly", partial)
+        self.assertEqual(partial["session"]["percent"], 14)
+        self.assertEqual(partial["scoped"][0]["percent"], 100)
+
+    def test_legacy_outer_ring_history_is_not_reused_for_gemini(self):
+        body = fixture("antigravity_quota.json")
+        gemini = usage.parse_antigravity(body)["weekly"]
+        now = gemini["resetsAt"] - 3600
+        legacy = dict(gemini, percent=40)
+        del legacy["label"]
+        self.write_cache({"antigravity": {"status": "ok", "fetchedAt": now - 60, "weekly": legacy, "scoped": []}})
+        usage.HISTORY_FILE.write_text(json.dumps({"antigravity": {"weekly": [[now - 60, 40]]}}))
+
+        fetch = mock.Mock(side_effect=lambda: usage.parse_antigravity(body))
+        report = usage.collect({"antigravity": fetch}, now)["antigravity"]
+        fetch.assert_called_once()
+        self.assertEqual(report["weekly"]["history"], [[now, 38]])
+
     def test_nanosecond_expiry_and_t3_newest_mtime_discovery(self):
         older = usage.ANTIGRAVITY_T3_DIR / "acct-old" / "antigravity-acp" / "antigravity-oauth-token"
         newer = usage.ANTIGRAVITY_T3_DIR / "acct-new" / "antigravity-acp" / "antigravity-oauth-token"

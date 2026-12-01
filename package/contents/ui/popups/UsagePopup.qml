@@ -35,6 +35,7 @@ PopupPage {
     readonly property var usage: monitor.usage
     readonly property var entry: usage.entry(item)
     readonly property var weekly: entry && entry.weekly ? entry.weekly : null
+    readonly property bool missingGemini: item === "antigravity" && entry?.status === "ok" && !weekly
     readonly property bool pooled: Limits.pooled(entry)
     readonly property real nextReset: pooled ? Limits.nextReset(weekly, nowMs) : weekly?.resetsAt ?? NaN
     // Kimi's and OpenCode Go's limits span a month; the words for them say
@@ -48,10 +49,12 @@ PopupPage {
     readonly property bool greyShown: failed && !struck || Limits.allStale(entry)
     readonly property bool loading: usage.loading(item)
     // All models first, then every model's own limit, whichever the ring shows.
-    readonly property var limits: weekly && !struck && !pooled
-        ? [Object.assign({}, weekly, { id: "", label: i18nc("@label the weekly limit shared by every model", "All models") })]
+    readonly property var limits: entry && !struck && !pooled
+        ? (weekly ? [Object.assign({}, weekly, { id: "",
+            label: weekly.label ?? i18nc("@label the weekly limit shared by every model", "All models") })] : [])
             .concat(Array.from(entry.scoped ?? []))
         : []
+    readonly property var graphWindow: weekly ?? (limits.length > 0 ? innerLimit ?? limits[0] : null)
     // The plan's limits that are shorter than the ring's, shown as bars: the
     // five-hour limit, and the weekly limit beside OpenCode Go's or an older
     // Kimi plan's monthly one. A window whose reset has passed since the
@@ -59,7 +62,7 @@ PopupPage {
     // because an idle account can report a reset one window after the
     // request (see session_running() in usage.py).
     readonly property var shorter: {
-        if (limits.length === 0) {
+        if (!entry || struck || pooled) {
             return [];
         }
         const rows = [];
@@ -75,7 +78,7 @@ PopupPage {
         // when the plan has no five-hour limit, or the reply couldn't be read.
         const extraSessions = Array.from(entry.extraSessions ?? []);
         if (entry.session !== undefined) {
-            add(entry.session, extraSessions.length > 0
+            add(entry.session, item === "antigravity"
                 ? i18nc("@label a model group's five-hour limit, e.g. Gemini 5-hour limit", "%1 5-hour limit",
                         entry.session?.label || i18nc("@label Gemini models", "Gemini"))
                 : i18nc("@label a limit on the usage in any five hours", "5-hour limit"));
@@ -100,7 +103,7 @@ PopupPage {
         if (events.length === 0) {
             return null;
         }
-        if (events[0].p.state === "reached") {
+        if (weekly && events[0].p.state === "reached") {
             return events[0];
         }
         const out = events.filter(e => e.p.state === "out").reduce((a, b) => !a || b.p.runOut < a.p.runOut ? b : a, null);
@@ -120,10 +123,11 @@ PopupPage {
     // minute before it.
     function runOutWhen(limit, p) {
         const second = Math.floor(p.runOut);
-        const clock = words.zonedDate(second, popup.weekly);
+        const window = popup.weekly ?? limit;
+        const clock = words.zonedDate(second, window);
         const down = second - (clock.getMinutes() * 60 + clock.getSeconds()) % 600;
         const nearest = p.runOut - down >= 300 ? down + 600 : down;
-        return words.weekdayTime(nearest <= limit.resetsAt - 60 ? nearest : down, popup.weekly, popup.nowMs);
+        return words.weekdayTime(nearest <= limit.resetsAt - 60 ? nearest : down, window, popup.nowMs);
     }
 
     // The pace line's caption and reading for `limit` and its pace `p`. The
@@ -135,7 +139,8 @@ PopupPage {
             return {
                 caption: model ? i18nc("@title:group over when a model's limit was used up, e.g. FABLE RAN OUT", "%1 ran out", model)
                                : i18nc("@title:group over when the weekly or monthly limit was used up", "Ran out"),
-                value: Format.usable(p.reachedAt) ? words.weekdayTime(Math.round(p.reachedAt / 60) * 60, popup.weekly, popup.nowMs) : "–",
+                value: Format.usable(p.reachedAt)
+                    ? words.weekdayTime(Math.round(p.reachedAt / 60) * 60, popup.weekly ?? limit, popup.nowMs) : "–",
                 unit: ""
             };
         case "out":
@@ -232,7 +237,7 @@ PopupPage {
     PopupHeader {
         id: header
         ringValue: !popup.struck ? popup.weekly?.percent ?? NaN : NaN
-        ringInner: popup.pooled && !popup.struck ? popup.innerLimit : null
+        ringInner: (popup.pooled || popup.missingGemini) && !popup.struck ? popup.innerLimit : null
         ringCancelled: popup.struck
         ringStale: popup.greyShown
         ringLoading: popup.loading
@@ -242,11 +247,15 @@ PopupPage {
         subtitle: popup.loading
             ? i18nc("@info under Claude, Codex, Kimi or OpenCode Go: the first check of the limits since Ringside started is running", "Checking your usage…")
             : popup.pooled ? words.poolWords.sourceName
+            : popup.missingGemini ? words.geminiWeeklyUnavailable()
+            : popup.item === "antigravity" && popup.weekly
+            ? i18nc("@info under Antigravity: the weekly quota shown in the outer ring", "Gemini weekly limit")
             : popup.monthly
             ? i18ncp("@info under Kimi or OpenCode Go: what the popup shows", "Monthly limit", "Monthly limits",
                      Math.max(1, popup.limits.length, popup.entry && popup.entry.scoped ? popup.entry.scoped.length + 1 : 0))
             : i18ncp("@info under Claude or Codex: what the popup shows", "Weekly limit", "Weekly limits",
                      Math.max(1, popup.limits.length, popup.entry && popup.entry.scoped ? popup.entry.scoped.length + 1 : 0))
+        detail: popup.pooled && popup.missingGemini ? words.geminiWeeklyUnavailable() : ""
         parts: popup.weekly && !popup.struck ? words.countdownParts(popup.nextReset, popup.nowMs) : []
         // With no reading shown, a failed check says so under the header,
         // and a lone dash here would only look unfinished.
@@ -328,7 +337,8 @@ PopupPage {
     // A bar for every limit except the ring's own.
     ColumnLayout {
         id: barsColumn
-        visible: popup.weekly !== null && popup.limits.length + popup.shorter.length > 1
+        readonly property int headerRows: popup.weekly ? 1 : 0
+        visible: popup.limits.length + popup.shorter.length > headerRows
         Layout.fillWidth: true
         Layout.leftMargin: Style.contentEdge(Kirigami.Units.largeSpacing)
         Layout.rightMargin: Layout.leftMargin
@@ -346,17 +356,18 @@ PopupPage {
 
                 required property int index
                 // Every row has a bar except the ring's own limit.
-                readonly property bool barred: index > 0
+                readonly property int barIndex: index - barsColumn.headerRows
+                readonly property bool barred: barIndex >= 0
                 // Put the shorter windows before the model-specific bars.
-                readonly property bool short: barred && index <= popup.shorter.length
-                readonly property var limit: (short ? popup.shorter[index - 1] : popup.limits[Math.max(0, index - popup.shorter.length)])
+                readonly property bool short: barred && barIndex < popup.shorter.length
+                readonly property var limit: (short ? popup.shorter[barIndex] : popup.limits[Math.max(0, index - popup.shorter.length)])
                     ?? ({ id: "", label: "", percent: NaN, resetsAt: NaN })
                 readonly property real reading: Math.max(0, Math.min(100, limit.percent))
                 // When the limit resets: for a shorter limit while it runs,
                 // and for a model's limit that resets apart from the week.
                 readonly property string resets: short
                     ? (Format.usable(limit.resetsAt) ? words.countdown(limit.resetsAt, popup.nowMs) : "")
-                    : limit.id !== "" && popup.weekly && Math.abs(limit.resetsAt - popup.weekly.resetsAt) >= 60
+                    : limit.id !== "" && (!popup.weekly || Math.abs(limit.resetsAt - popup.weekly.resetsAt) >= 60)
                     ? words.countdown(limit.resetsAt, popup.nowMs) : ""
                 // The level of the bar as drawn, as RingGauge.drawnLevel has it.
                 readonly property int level: Format.level(Number.isFinite(reading) ? bar.shown + reading - Math.round(reading) : NaN)
@@ -444,8 +455,9 @@ PopupPage {
         UsageGraph {
             id: week
             texts: words
-            window: popup.weekly
-            modelWindow: popup.innerLimit
+            window: popup.graphWindow
+            modelWindow: popup.weekly ? popup.innerLimit : null
+            scope: popup.weekly ? "" : popup.graphWindow?.label ?? ""
             monthly: popup.monthly
             nowMs: popup.nowMs
             pollAt: popup.pollAt
@@ -454,8 +466,12 @@ PopupPage {
             // The run-out named by the pace line, if the graph draws its limit.
             projected: {
                 const e = popup.paceEvent;
-                return !e ? "" : e.index === 0 ? "main"
-                     : popup.innerLimit !== null && popup.limits[e.index].id === popup.innerLimit.id ? "second" : "";
+                if (!e) {
+                    return "";
+                }
+                const scope = popup.limits[e.index].id;
+                return scope === (popup.weekly ? "" : popup.graphWindow?.id) ? "main"
+                     : popup.weekly && scope === popup.innerLimit?.id ? "second" : "";
             }
         }
 

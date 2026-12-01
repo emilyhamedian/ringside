@@ -1877,11 +1877,13 @@ def parse_antigravity(body):
     (the outer ring), Gemini's 5-hour quota becomes "session", Claude & GPT's
     weekly quota becomes a scoped limit (drawn on the inner ring), and
     Claude & GPT's 5-hour quota goes into "extraSessions" for the popup bars
-    and dual-group session starter."""
+    and dual-group session starter. Each slot is independent, so an omitted
+    Gemini week never inherits another model or period's quota."""
     groups = body.get("groups") if isinstance(body, dict) else None
     if not isinstance(groups, list):
         raise RuntimeError("no quota groups in Antigravity reply")
-    parsed_groups = []
+    reading = {"scoped": []}
+    extra_sessions = []
     for group in groups:
         if not isinstance(group, dict):
             continue
@@ -1914,34 +1916,20 @@ def parse_antigravity(body):
             elif kind == "session" and session_win is None:
                 session_win = win
                 session_id = bid or f"{key}-5h"
-        if week_win is not None or session_win is not None:
-            parsed_groups.append((key, label, week_id, week_win, session_id, session_win))
-
-    primary = next((item for item in parsed_groups if item[0] == "gemini"), None)
-    if primary is None:
-        primary = next((item for item in parsed_groups if item[3] is not None), None)
-    if primary is None and parsed_groups:
-        primary = parsed_groups[0]
-    if primary is None:
-        raise RuntimeError("no quota windows in Antigravity reply")
-
-    _, primary_label, _, primary_week, _, primary_session = primary
-    reading = {"weekly": primary_week or primary_session, "scoped": []}
-    extra_sessions = []
-    for item in parsed_groups:
-        if item is primary:
-            continue
-        _, label, week_id, week_win, session_id, session_win = item
-        if week_win is not None:
-            reading["scoped"].append({"id": week_id, "label": label, **week_win})
-        if session_win is not None:
-            extra_sessions.append({"id": session_id, "label": label, **session_win})
-    if reading["scoped"] or extra_sessions:
-        reading["weekly"] = {**reading["weekly"], "label": primary_label}
-    if primary_week is not None and primary_session is not None:
-        reading["session"] = {**primary_session, "label": primary_label} if extra_sessions else primary_session
+        if key == "gemini":
+            if week_win is not None:
+                reading.setdefault("weekly", {**week_win, "label": label})
+            if session_win is not None:
+                reading.setdefault("session", {**session_win, "label": label})
+        else:
+            if week_win is not None:
+                reading["scoped"].append({"id": week_id, "label": label, **week_win})
+            if session_win is not None:
+                extra_sessions.append({"id": session_id, "label": label, **session_win})
     if extra_sessions:
         reading["extraSessions"] = extra_sessions
+    if not any(reading.values()):
+        raise RuntimeError("no quota windows in Antigravity reply")
     return reading
 
 
@@ -2511,9 +2499,17 @@ ALWAYS = {"opencode": ("session", "week")}
 def fresh(entry, now, name):
     """The provider's cached reading, if young enough to report again.
     Anything malformed in the cache reads as no reading."""
-    return (isinstance(entry, dict) and entry.get("status") == "ok"
+    if not isinstance(entry, dict) or entry.get("status") != "ok":
+        return False
+    weekly = entry.get("weekly")
+    valid_weekly = well_formed(weekly)
+    if name == "antigravity":
+        # Older caches could store a different model or period in "weekly".
+        valid_weekly = (valid_weekly and weekly.get("label") == "Gemini" and weekly["windowSeconds"] == WEEK_SECONDS
+                        or "weekly" not in entry and bool(entry.get("session") or entry.get("scoped") or entry.get("extraSessions")))
+    return (valid_weekly
             and type(entry.get("fetchedAt")) is int and 0 <= now - entry["fetchedAt"] < CACHE_TTL
-            and well_formed(entry.get("weekly")) and isinstance(entry.get("scoped", []), list)
+            and isinstance(entry.get("scoped", []), list)
             and isinstance(entry.get("extraSessions", []), list)
             and all(entry.get(key) is None or well_formed(entry[key]) for key in ("session", "week"))
             and all(well_formed(entry.get(key)) for key in ALWAYS.get(name, ()))
@@ -2844,7 +2840,7 @@ def proxy_read_extras(backend, client, work, now, started, deadline, eligible, p
     return None
 
 
-def proxy_report(backend, layout, now, affinity, failure=None, *, show_credits=False):
+def proxy_report(backend, layout, now, affinity, failure=None, *, name, show_credits=False):
     accounts, ages, errors = [], [], []
     management_hold = failure and failure["reason"] == "management-rate-limited"
     optional_stop = failure and failure.get("optional")
@@ -2885,7 +2881,8 @@ def proxy_report(backend, layout, now, affinity, failure=None, *, show_credits=F
     report.update(source="cliproxyapi", pool=layout["pool"], proxyStatus="connected")
     if isinstance(affinity, dict):
         report["affinity"] = affinity
-    if "weekly" in report and ages:
+    has_usage = "weekly" in report or name == "antigravity" and (report["scoped"] or report.get("session"))
+    if has_usage and ages:
         report.update(status="ok", fetchedAt=min(ages), stale=any(account["state"] != "ok" for account in accounts))
     else:
         retry_at = min((error["retryAt"] for error in errors if error.get("retryAt", 0) > now), default=now + CACHE_TTL)
@@ -3006,6 +3003,14 @@ def collect_proxy(options, now, started, eligible):
             state.pop("discoveredAt", None)
             continue
         for record in members.values():
+            if slot == "antigravity" and isinstance(reading := record.get("reading"), dict) and "weekly" in reading:
+                weekly = reading["weekly"]
+                if isinstance(weekly, dict) and weekly.get("label") == "Gemini" and weekly.get("period") == "week":
+                    weekly["id"] = "gemini-weekly"
+                else:
+                    # Legacy fallbacks could also misidentify the session.
+                    # Keep the poll time so the next check respects the interval.
+                    record.pop("reading")
             proxy_clock(record, "fetchedAt", now)
             proxy_clock(record, "extrasAt", now)
             if type(record.get("extrasAt")) is not int:
@@ -3077,7 +3082,7 @@ def collect_proxy(options, now, started, eligible):
                    for record in layout["members"].values()):
                 statuses[name] = "region-needed" if layout.get("regionNeeded") else "unsupported"
                 continue
-            reports[name] = proxy_report(backend, layout, now, state.get("affinity"), discovery,
+            reports[name] = proxy_report(backend, layout, now, state.get("affinity"), discovery, name=name,
                                          show_credits=name in eligible)
             if management_hold:
                 reports[name]["proxyStatus"] = "rate-limited"
@@ -3343,11 +3348,15 @@ def read_history():
             scoped = series.get("scoped")
             resets = series.get("resets") if isinstance(series.get("resets"), dict) else {}
             scoped_resets = resets.get("scoped") if isinstance(resets.get("scoped"), dict) else {}
-            history[name] = {"weekly": points(series.get("weekly")),
+            # The old Antigravity series could mix Gemini with other quotas.
+            weekly_known = name != "antigravity" or series.get("weeklyScope") == "gemini"
+            history[name] = {"weekly": points(series.get("weekly")) if weekly_known else [],
                              "scoped": ({key: points(value) for key, value in scoped.items()}
                                         if isinstance(scoped, dict) else {}),
-                             "resets": {"weekly": reset_record(resets.get("weekly")),
+                             "resets": {"weekly": reset_record(resets.get("weekly")) if weekly_known else None,
                                         "scoped": {key: reset_record(value) for key, value in scoped_resets.items()}}}
+            if name == "antigravity":
+                history[name]["weeklyScope"] = "gemini"
     return history
 
 
@@ -3441,16 +3450,19 @@ def record_history(history, polled, now):
         if entry["status"] != "ok":
             continue
         old = history.get(name) or {"weekly": [], "scoped": {}, "resets": {"weekly": None, "scoped": {}}}
-        weekly_reset = track_reset(name, old["weekly"], old["resets"]["weekly"], entry["weekly"], now)
+        weekly = entry.get("weekly")
+        weekly_reset = track_reset(name, old["weekly"], old["resets"]["weekly"], weekly, now) if weekly else None
         scoped, scoped_resets = {}, {}
         for window in entry["scoped"]:
             series = old["scoped"].get(window["id"], [])
             scoped[window["id"]] = extend_series(series, window, now)
             scoped_resets[window["id"]] = track_reset(name, series, old["resets"]["scoped"].get(window["id"]), window, now)
         updated[name] = {
-            "weekly": extend_series(old["weekly"], entry["weekly"], now),
+            "weekly": extend_series(old["weekly"], weekly, now) if weekly else [],
             "scoped": scoped,
             "resets": {"weekly": weekly_reset, "scoped": scoped_resets}}
+        if name == "antigravity":
+            updated[name]["weeklyScope"] = "gemini"
     return updated
 
 
@@ -3496,7 +3508,8 @@ def attach_history(providers, history, now):
         if entry.get("status") != "ok" or entry.get("source") == "cliproxyapi":
             continue
         series = history.get(name) or {"weekly": [], "scoped": {}, "resets": {"weekly": None, "scoped": {}}}
-        attach(entry["weekly"], series["weekly"], series["resets"]["weekly"], now)
+        if weekly := entry.get("weekly"):
+            attach(weekly, series["weekly"], series["resets"]["weekly"], now)
         for window in entry.get("scoped") or []:
             attach(window, series["scoped"].get(window["id"], []), series["resets"]["scoped"].get(window["id"]), now)
 
@@ -3907,7 +3920,8 @@ def rolling_running(window, fetched_at, now):
 
 def antigravity_groups(reading):
     """Antigravity's independent model groups as (group_id, weekly, session)."""
-    groups = [("gemini", reading["weekly"], reading.get("session"))]
+    weekly, session = reading.get("weekly"), reading.get("session")
+    groups = [("gemini", weekly, session)] if weekly or session else []
     extras = list(reading.get("extraSessions") or [])
     for scoped in reading.get("scoped") or []:
         sid = str(scoped.get("id") or "").casefold()
@@ -3926,11 +3940,11 @@ def antigravity_needed_groups(reading, now, windows):
     needed = []
     fetched_at = reading["fetchedAt"]
     for group_id, weekly, session in antigravity_groups(reading):
-        if weekly["percent"] >= 100:
+        if weekly and weekly["percent"] >= 100:
             continue
         for window in windows:
             target = weekly if window == "week" else (session if session is not None else weekly)
-            if rolling_running(target, fetched_at, now) is None:
+            if target and rolling_running(target, fetched_at, now) is None:
                 needed.append(group_id)
                 break
     return needed
@@ -3944,7 +3958,7 @@ def used_up(reading, name=None):
     doesn't say when it resets comes first, since it can't be waited out."""
     if name == "antigravity":
         weeklies = [weekly for _, weekly, _ in antigravity_groups(reading)]
-        if weeklies and all(window["percent"] >= 100 for window in weeklies):
+        if weeklies and all(window and window["percent"] >= 100 for window in weeklies):
             return min(weeklies, key=lambda window: (window["resetsAt"] is not None, window["resetsAt"] or 0))
         return None
     reached = [window for window in (reading["weekly"], reading.get("week")) if window and window["percent"] >= 100]
@@ -3956,8 +3970,14 @@ def startable(name, reading):
     five-hour session where the plan has that limit, and for Codex and
     Antigravity their week, unless its only window is five hours long. A
     garbled session is still a limit the plan has."""
+    if name == "antigravity":
+        groups = antigravity_groups(reading)
+        windows = ["session"] if any(session for _, _, session in groups) else []
+        if any(weekly for _, weekly, _ in groups):
+            windows.append("week")
+        return windows
     session = "session" in reading or reading.get("sessionUnknown") is True
-    if name in ("codex", "antigravity") and not session and reading["weekly"]["windowSeconds"] == SESSION_SECONDS:
+    if name == "codex" and not session and reading["weekly"]["windowSeconds"] == SESSION_SECONDS:
         return ["session"]
     return [window for window in OFFERED[name] if window == "week" or session]
 
@@ -3987,12 +4007,14 @@ def aimed_running(name, reading, now, windows):
         fetched_at = reading["fetchedAt"]
         running, exhausted = [], []
         for _, weekly, session in antigravity_groups(reading):
-            if weekly["percent"] >= 100:
+            if weekly and weekly["percent"] >= 100:
                 if weekly["resetsAt"] is not None and weekly["resetsAt"] > now:
                     exhausted.append(weekly)
                 continue
             for window in windows:
                 target = weekly if window == "week" else (session if session is not None else weekly)
+                if target is None:
+                    continue
                 active = rolling_running(target, fetched_at, now)
                 if active is None:
                     return None
@@ -4405,7 +4427,9 @@ def run_starter_locked(name):
         wanted = lambda: set(on) <= set(read_switches()[name])  # noqa: E731
         if name == "antigravity" and "reading" in last_aim:
             groups = antigravity_needed_groups(last_aim["reading"], int(time.time()), last_aim["windows"])
-            return sender(binary, wanted, groups=tuple(groups or ("gemini",)))
+            if not groups:
+                raise NotSent()
+            return sender(binary, wanted, groups=tuple(groups))
         return sender(binary, wanted)
 
     Starter(name, record,

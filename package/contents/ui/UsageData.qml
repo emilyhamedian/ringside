@@ -469,7 +469,11 @@ Item {
     function struck(id, nowMs) {
         const e = entry(id);
         const now = nowMs / 1000;
-        const reset = Limits.pooled(e) ? Limits.nextReset(e.weekly, nowMs) : e?.weekly?.resetsAt;
+        let reset = Limits.pooled(e) ? Limits.nextReset(e.weekly, nowMs) : e?.weekly?.resetsAt;
+        if (id === "antigravity" && !e?.weekly) {
+            const windows = [e?.session, ...Array.from(e?.scoped ?? []), ...Array.from(e?.extraSessions ?? [])];
+            reset = Math.max(...windows.map(window => window?.resetsAt ?? 0));
+        }
         return degraded(id) && !(reset > now && now - e.fetchedAt < 2 * refreshMinutes * 60);
     }
 

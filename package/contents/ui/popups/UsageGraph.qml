@@ -21,10 +21,12 @@ Tile {
     property alias grey: plot.grey
     property alias projected: plot.projected
     property bool monthly: texts.monthly(window)
+    property string scope: ""
 
     readonly property bool showModel: modelWindow !== null && (!rolling || plot.secondPoints.length > 0)
 
     caption: rolling ? i18nc("@title:group rolling CLIProxyAPI quota history", "Last %1 days", Format.whole(7))
+                     : scope ? i18nc("@title:group weekly history for a model group", "%1 this week", scope)
                      : monthly ? i18nc("@title:group the current monthly window", "This month")
                                : i18nc("@title:group the current weekly window", "This week")
     graphTop: plot.placed ? texts.percent(100) : ""

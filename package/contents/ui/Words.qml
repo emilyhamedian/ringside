@@ -196,7 +196,11 @@ QtObject {
         };
     }
 
-    // A Claude or Codex item: its weekly use, the limit on its inner ring,
+    function geminiWeeklyUnavailable() {
+        return i18nc("@info:status Antigravity did not return the Gemini weekly quota", "Gemini weekly limit unavailable");
+    }
+
+    // A usage item: its weekly use, the limit on its inner ring,
     // when the week resets, and a failed last check (see failedText()); or,
     // while its first check runs, that it is checking.
     function usageText(item, nowMs) {
@@ -212,17 +216,20 @@ QtObject {
         if (entry.status === "signed_out") {
             return i18nc("@info:tooltip", "Signed out");
         }
+        const missingGemini = item === "antigravity" && entry.status === "ok" && !entry.weekly;
+        const limit = usage.inner(item);
+        const extraText = limit ? i18nc("@info:tooltip model and used percentage", "%1 %2", limit.label, percentText(limit.percent)) : "";
         if (Limits.pooled(entry)) {
             const main = entry.weekly;
-            const extra = usage.inner(item);
             const left = duration(Limits.nextReset(main, nowMs), nowMs);
             const failure = poolWords.failure(entry);
             return [
                 poolWords.sourceName,
                 main?.accountAverage === true ? i18nc("@info:tooltip percentage of usage averaged across accounts", "Account average: %1 used",
                                                        percentText(main.percent))
-                    : main ? i18nc("@info:tooltip", "%1 used", percentText(main.percent)) : failure || poolWords.sourceStatus(entry.proxyStatus),
-                extra ? i18nc("@info:tooltip model and used percentage", "%1 %2", extra.label, percentText(extra.percent)) : "",
+                    : main ? i18nc("@info:tooltip", "%1 used", percentText(main.percent))
+                    : missingGemini ? geminiWeeklyUnavailable() : failure || poolWords.sourceStatus(entry.proxyStatus),
+                extraText,
                 left ? (main.incomplete ? i18nc("@info:tooltip time left", "Next known reset in %1", left)
                                         : i18nc("@info:tooltip time left", "Next reset in %1", left)) : "",
                 poolWords.quality(entry),
@@ -233,9 +240,11 @@ QtObject {
         if (!entry.weekly && entry.lastError !== undefined) {
             return failedText(item, entry, "", nowMs);
         }
+        if (missingGemini) {
+            return [geminiWeeklyUnavailable(), extraText].filter(Boolean).join("\n");
+        }
         const used = percentText(entry.weekly ? entry.weekly.percent : NaN);
         const left = duration(entry.weekly ? entry.weekly.resetsAt : null, nowMs);
-        const limit = usage.inner(item);
         let text;
         if (limit) {
             text = left ? i18nc("@info:tooltip weekly share used, a model's own limit, time to the reset, e.g. 62% used, Fable 78%, resets in 2 days 21 hours",
