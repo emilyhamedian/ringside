@@ -34,10 +34,6 @@ WEEK = 7 * DAY
 TOKEN = "Bearer $TOKEN$"
 CODEX_WHAM = "https://chatgpt.com/backend-api/wham"
 CODEX_HEADERS = {"Content-Type": "application/json", "User-Agent": "codex-tui"}
-ANTIGRAVITY_BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
-ANTIGRAVITY_QUOTA_URL = ANTIGRAVITY_BASE_URL + "/v1internal:retrieveUserQuotaSummary"
-ANTIGRAVITY_LOAD_URL = ANTIGRAVITY_BASE_URL + "/v1internal:loadCodeAssist"
-ANTIGRAVITY_HEADERS = {"Content-Type": "application/json", "User-Agent": "antigravity/2.24.0 linux/amd64"}
 KIMI_REGIONS = {"kimi-ai": "global", "kimi": "china"}
 PROVIDERS = {"claude": "claude", "codex": "codex", "kimi": "kimi", "kimi-ai": "kimi", "antigravity": "antigravity"}
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}")
@@ -236,8 +232,7 @@ def discover(url, *, deadline=None):
 
 class Client:
     def __init__(self, url, key_file, *, claude_usage_url, claude_profile_url, claude_headers, kimi_usage_urls,
-                 antigravity_usage_url=ANTIGRAVITY_QUOTA_URL, antigravity_load_url=ANTIGRAVITY_LOAD_URL,
-                 antigravity_headers=ANTIGRAVITY_HEADERS):
+                 antigravity_usage_url, antigravity_load_url, antigravity_quota_headers, antigravity_credit_headers):
         self._host, self._port = loopback_address(url)
         self._key, revision = read_key(key_file)
         self._claude_usage_url = claude_usage_url
@@ -246,7 +241,8 @@ class Client:
         self._kimi_usage_urls = kimi_usage_urls
         self._antigravity_usage_url = antigravity_usage_url
         self._antigravity_load_url = antigravity_load_url
-        self._antigravity_headers = antigravity_headers
+        self._antigravity_quota_headers = antigravity_quota_headers
+        self._antigravity_credit_headers = antigravity_credit_headers
         self.configuration_fingerprint = self._fingerprint("configuration", revision)
 
     def _fingerprint(self, *parts):
@@ -340,7 +336,7 @@ class Client:
             body = self._account_get(credential, self._kimi_usage_urls[region], {}, deadline)
             reading = parse_kimi(body, kimi_parser)
         elif credential.provider == "antigravity":
-            body = self._account_request(credential, self._antigravity_usage_url, self._antigravity_headers,
+            body = self._account_request(credential, self._antigravity_usage_url, self._antigravity_quota_headers,
                                          deadline, method="POST", body={})
             reading = parse_antigravity(body)
         else:
@@ -365,7 +361,7 @@ class Client:
                                  deadline, limit=EXTRA_RESPONSE_LIMIT)
 
     def antigravity_credits(self, credential, *, deadline):
-        return self._account_request(credential, self._antigravity_load_url, self._antigravity_headers,
+        return self._account_request(credential, self._antigravity_load_url, self._antigravity_credit_headers,
                                      deadline, method="POST", body={"metadata": {"ideType": "ANTIGRAVITY"}},
                                      limit=EXTRA_RESPONSE_LIMIT)
 
@@ -635,11 +631,14 @@ def parse_kimi(body, kimi_parser):
 def antigravity_group_info(group, buckets):
     ids = [str(bucket.get("bucketId") or "").casefold() for bucket in buckets]
     display = group.get("displayName") if isinstance(group.get("displayName"), str) else ""
-    folded = display.casefold()
-    if any(bid.startswith("gemini-") for bid in ids) or "gemini" in folded:
+    folded = display.strip().casefold()
+    gemini_ids = {bid for bid in ids if bid.startswith("gemini-")}
+    if gemini_ids.intersection(("gemini-weekly", "gemini-7d", "gemini-5h")) or not gemini_ids and folded in ("gemini", "gemini models"):
         return "gemini", "Gemini"
     if any(bid.startswith("3p-") for bid in ids) or ("claude" in folded and "gpt" in folded):
         return "3p", "Claude & GPT"
+    if gemini_ids or "gemini" in folded:
+        return "", ""
     name = display.strip()
     if MODEL_NAME.fullmatch(name):
         return name.casefold(), name

@@ -8,6 +8,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Antigravity’s Gemini weekly and five-hour limits appear for accounts whose
+  quota reply previously included only Claude & GPT.
 - Antigravity’s outer ring shows only the Gemini weekly quota. When Gemini’s
   reading is unavailable, the Claude & GPT quota still appears on the inner
   ring and in the popup.

@@ -1529,18 +1529,17 @@ def opencode_usage():
 
 # --- Antigravity -----------------------------------------------------------
 
-# Antigravity's quota summary and credits endpoints. Google's endpoint rejects
-# generic User-Agents with HTTP 403 and omits Gemini buckets for older client
-# versions, so these requests identify themselves as Antigravity.
+# Google's quota summary can omit Gemini unless the request uses the hub
+# client identity. The credit endpoint uses the desktop client identity.
 ANTIGRAVITY_BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
 ANTIGRAVITY_QUOTA_URL = ANTIGRAVITY_BASE_URL + "/v1internal:retrieveUserQuotaSummary"
 ANTIGRAVITY_LOAD_URL = ANTIGRAVITY_BASE_URL + "/v1internal:loadCodeAssist"
-ANTIGRAVITY_USER_AGENT = "antigravity/2.24.0 linux/amd64"
+ANTIGRAVITY_QUOTA_USER_AGENT = "antigravity/hub/2.24.0 (aidev_client; os_type=linux; arch=x64; cl=963137146)"
+ANTIGRAVITY_CREDIT_USER_AGENT = "antigravity/2.24.0 linux/amd64"
 ANTIGRAVITY_HEADERS = {
     "Content-Type": "application/json",
     "Accept": "application/json",
     "Accept-Encoding": "gzip",
-    "User-Agent": ANTIGRAVITY_USER_AGENT,
 }
 ANTIGRAVITY_GEMINI_DIR = Path(os.environ.get("GEMINI_DIR") or Path.home() / ".gemini")
 ANTIGRAVITY_T3_DIR = Path.home() / ".t3" / "userdata" / "providers" / "antigravity"
@@ -1847,11 +1846,15 @@ def antigravity_reread(candidate, now):
 def antigravity_group_info(group, buckets):
     ids = [str(bucket.get("bucketId") or "").casefold() for bucket in buckets]
     display = group.get("displayName") if isinstance(group.get("displayName"), str) else ""
-    folded = display.casefold()
-    if any(bid.startswith("gemini-") for bid in ids) or "gemini" in folded:
+    folded = display.strip().casefold()
+    gemini_ids = {bid for bid in ids if bid.startswith("gemini-")}
+    if gemini_ids.intersection(("gemini-weekly", "gemini-7d", "gemini-5h")) or not gemini_ids and folded in ("gemini", "gemini models"):
         return "gemini", "Gemini"
     if any(bid.startswith("3p-") for bid in ids) or ("claude" in folded and "gpt" in folded):
         return "3p", "Claude & GPT"
+    # Separately metered Gemini models do not share the two tracked quotas.
+    if gemini_ids or "gemini" in folded:
+        return "", ""
     name = display.strip()
     if name:
         return name.casefold(), name
@@ -1945,7 +1948,8 @@ def antigravity_usage():
     def query(candidate):
         event("debug", "antigravity", "credential", source=candidate["source"])
         body = http_json(ANTIGRAVITY_QUOTA_URL,
-                         {**ANTIGRAVITY_HEADERS, "Authorization": f"Bearer {candidate['token']}"}, {})
+                         {**ANTIGRAVITY_HEADERS, "User-Agent": ANTIGRAVITY_QUOTA_USER_AGENT,
+                          "Authorization": f"Bearer {candidate['token']}"}, {})
         context = CREDITS_CONTEXT.get()
         if context is not None:
             context["observed"]["antigravity"] = {"token": candidate["token"], "identity": candidate["identity"]}
@@ -2286,7 +2290,8 @@ def collect_credits(cache, providers, now, started):
                             raise SignedOut()
                         token = fresh_token[0]
                     body = http_json(ANTIGRAVITY_LOAD_URL,
-                                     {**ANTIGRAVITY_HEADERS, "Authorization": f"Bearer {token}"},
+                                     {**ANTIGRAVITY_HEADERS, "User-Agent": ANTIGRAVITY_CREDIT_USER_AGENT,
+                                      "Authorization": f"Bearer {token}"},
                                      {"metadata": {"ideType": "ANTIGRAVITY"}},
                                      timeout=CREDITS_TIMEOUT, redirects=False, max_bytes=65536)
                     status, balance = parse_antigravity_credits(body)
@@ -2609,8 +2614,10 @@ def proxy_client(url, key):
                                   claude_profile_url=CLAUDE_OAUTH_URL + "/profile", claude_headers=CLAUDE_READ_HEADERS,
                                   kimi_usage_urls=KIMI_USAGE_URLS, antigravity_usage_url=ANTIGRAVITY_QUOTA_URL,
                                   antigravity_load_url=ANTIGRAVITY_LOAD_URL,
-                                  antigravity_headers={"Content-Type": "application/json",
-                                                       "User-Agent": ANTIGRAVITY_USER_AGENT})
+                                  antigravity_quota_headers={"Content-Type": "application/json",
+                                                             "User-Agent": ANTIGRAVITY_QUOTA_USER_AGENT},
+                                  antigravity_credit_headers={"Content-Type": "application/json",
+                                                              "User-Agent": ANTIGRAVITY_CREDIT_USER_AGENT})
 
 
 def read_proxy_cache():

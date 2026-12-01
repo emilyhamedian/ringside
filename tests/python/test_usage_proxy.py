@@ -318,7 +318,8 @@ class ProxyClient(unittest.TestCase):
         self.assertEqual(req["method"], "POST")
         self.assertEqual(req["url"], usage.ANTIGRAVITY_QUOTA_URL)
         self.assertEqual(req["data"], "{}")
-        self.assertEqual(req["header"]["User-Agent"], usage.ANTIGRAVITY_USER_AGENT)
+        self.assertEqual(req["header"]["User-Agent"],
+                         "antigravity/hub/2.24.0 (aidev_client; os_type=linux; arch=x64; cl=963137146)")
         self.assertEqual((reading_a["weekly"]["percent"], reading_a["weekly"]["label"]), (40, "Gemini"))
         self.assertEqual(reading_a["scoped"][0]["label"], "Claude & GPT")
         self.assertEqual(reading_a["scoped"][0]["percent"], 80)
@@ -337,6 +338,7 @@ class ProxyClient(unittest.TestCase):
         credit_body = client.antigravity_credits(cred, deadline=time.monotonic() + 5)
         cred_req = json.loads(server.requests[-1][3])
         self.assertEqual((cred_req["method"], cred_req["url"]), ("POST", usage.ANTIGRAVITY_LOAD_URL))
+        self.assertEqual(cred_req["header"]["User-Agent"], "antigravity/2.24.0 linux/amd64")
         self.assertEqual(json.loads(cred_req["data"]), {"metadata": {"ideType": "ANTIGRAVITY"}})
         self.assertEqual(usage.parse_antigravity_credits(credit_body),
                          ("ok", {"amount": 750, "currency": "", "precision": 0}))
