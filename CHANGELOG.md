@@ -6,6 +6,16 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Antigravity reads quotas and AI Credits through the `agy` CLI instead of
+  reading OAuth tokens or calling Google's internal APIs directly. Requires
+  `agy` 1.5.22 or later.
+
+### Removed
+
+- CLIProxyAPI hub pooling for Antigravity.
+
 ## [0.5.3] - 2026-12-01
 
 ### Fixed

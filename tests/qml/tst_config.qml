@@ -784,8 +784,6 @@ TestRoot {
                   drive: page => pickIn(page, "OpenAI usage source", 1), saved: { codexUsageSource: "direct" } },
                 { tag: "kimiUsageSource", source: providers, start: sources,
                   drive: page => pickIn(page, "Kimi usage source", 1), saved: { kimiUsageSource: "direct" } },
-                { tag: "antigravityUsageSource", source: providers, start: sources,
-                  drive: page => pickIn(page, "Antigravity usage source", 1), saved: { antigravityUsageSource: "direct" } },
                 { tag: "claudeSessionStarter", source: providers, start: programs,
                   drive: page => press(page, "Claude: Auto start session"), saved: { claudeSessionStarter: false } },
                 { tag: "codexSessionStarter", source: providers, start: programs,
@@ -1552,9 +1550,8 @@ TestRoot {
             verify(!page.cfg_claudeSessionStarter && !page.cfg_codexSessionStarter
                    && !page.cfg_opencodeSessionStarter && !page.cfg_antigravitySessionStarter,
                    "turning items on again keeps each opt-out");
-            page.usageStatus = { claude: { source: "cliproxyapi", starterPaused: true }, codex: { starterPaused: true },
-                                 antigravity: { source: "cliproxyapi", starterPaused: true } };
-            verify(!claude.visible && codex.visible && opencode.visible && !antigravity.visible,
+            page.usageStatus = { claude: { source: "cliproxyapi", starterPaused: true }, codex: { starterPaused: true } };
+            verify(!claude.visible && codex.visible && opencode.visible && antigravity.visible,
                    "hide the hub switch and keep direct opt-out available while a fresh reading is pending");
             page.cfg_itemOrder = ["claude", "codex"];
             verify(!opencode.visible, "OpenCode Go's setting shows only while its item is on");

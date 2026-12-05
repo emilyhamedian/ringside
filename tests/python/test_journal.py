@@ -57,6 +57,10 @@ class Checks(Isolated):
             ("codex", usage.SignedOut(), "info", "Codex: check failed after {} ms: the Codex CLI is signed out"),
             ("codex", usage.CheckFailed("codex CLI not found", "not-installed"),
              "warning", "Codex: check failed after {} ms: the codex CLI isn't installed"),
+            ("antigravity", usage.CheckFailed("agy CLI not found", "not-installed"),
+             "warning", "Antigravity: check failed after {} ms: the agy CLI isn't installed"),
+            ("antigravity", usage.CheckFailed("x", "timeout"),
+             "warning", "Antigravity: check failed after {} ms: Antigravity didn't answer in 20 s"),
             ("codex", RuntimeError("no rate limits in app-server reply"),
              "warning", "Codex: check failed after {} ms: an unexpected error, which the popup shows"),
         )
@@ -478,19 +482,22 @@ class Privacy(Isolated):
                 self.assert_clean(events)
 
     def test_antigravity_failures_never_leak_tokens_or_account_details(self):
-        path = usage.ANTIGRAVITY_GEMINI_DIR / "antigravity-cli" / "antigravity-oauth-token"
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps({
-            "token": {"access_token": SECRETS[0], "refresh_token": SECRETS[1], "expiry": "2099-01-01T00:00:00Z"},
-            "id_token_email": SECRETS[4],
-        }))
-        err = urllib.error.HTTPError(usage.ANTIGRAVITY_QUOTA_URL, 503, LEAKY,
-                                     email.message.Message(), io.BytesIO(LEAKY.encode()))
-        self.addCleanup(err.close)
-        with mock.patch.object(usage.urllib.request, "urlopen", side_effect=err):
-            events = self.run_main("--providers", "antigravity")["events"]
-        self.assert_clean(events)
-        self.assertIn("daily-cloudcode-pa.googleapis.com", json.dumps(events))
+        cli = str(Path.home() / ".local" / "bin" / "agy")
+        for outcome in (
+            (1, LEAKY, "Error: Please sign in " + LEAKY),
+            (1, "", "HTTP 429 " + LEAKY),
+            (1, "", "dial tcp: no such host " + LEAKY),
+            (1, "", "quota backend is unavailable: " + LEAKY),
+            (1, json.dumps({"status": "ERROR", "error": LEAKY}), LEAKY),
+        ):
+            with self.subTest(outcome=outcome[2][:20]):
+                usage.CACHE_FILE.unlink(missing_ok=True)
+                with mock.patch.object(usage, "find_cli", return_value=(cli, "")), \
+                        mock.patch.object(usage, "antigravity_cli", return_value=outcome):
+                    events = self.run_main("--providers", "antigravity")["events"]
+                self.assert_clean(events)
+                self.assertEqual(events[0]["message"], "Antigravity: asking ~/.local/bin/agy usage")
+                self.assertNotIn(str(Path.home()), json.dumps(events))
 
 
 if __name__ == "__main__":

@@ -35,7 +35,7 @@ TOKEN = "Bearer $TOKEN$"
 CODEX_WHAM = "https://chatgpt.com/backend-api/wham"
 CODEX_HEADERS = {"Content-Type": "application/json", "User-Agent": "codex-tui"}
 KIMI_REGIONS = {"kimi-ai": "global", "kimi": "china"}
-PROVIDERS = {"claude": "claude", "codex": "codex", "kimi": "kimi", "kimi-ai": "kimi", "antigravity": "antigravity"}
+PROVIDERS = {"claude": "claude", "codex": "codex", "kimi": "kimi", "kimi-ai": "kimi"}
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}")
 ROUTING_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 EMAIL = re.compile(r"[^\s@]+@[^\s@]+\.[^\s@]+")
@@ -231,18 +231,13 @@ def discover(url, *, deadline=None):
 
 
 class Client:
-    def __init__(self, url, key_file, *, claude_usage_url, claude_profile_url, claude_headers, kimi_usage_urls,
-                 antigravity_usage_url, antigravity_load_url, antigravity_quota_headers, antigravity_credit_headers):
+    def __init__(self, url, key_file, *, claude_usage_url, claude_profile_url, claude_headers, kimi_usage_urls):
         self._host, self._port = loopback_address(url)
         self._key, revision = read_key(key_file)
         self._claude_usage_url = claude_usage_url
         self._claude_profile_url = claude_profile_url
         self._claude_headers = claude_headers
         self._kimi_usage_urls = kimi_usage_urls
-        self._antigravity_usage_url = antigravity_usage_url
-        self._antigravity_load_url = antigravity_load_url
-        self._antigravity_quota_headers = antigravity_quota_headers
-        self._antigravity_credit_headers = antigravity_credit_headers
         self.configuration_fingerprint = self._fingerprint("configuration", revision)
 
     def _fingerprint(self, *parts):
@@ -257,7 +252,7 @@ class Client:
         response = self._request("/credentials", deadline=deadline)
         if not isinstance(response, dict) or not isinstance(response.get("files"), list):
             raise ProxyError("invalid-response")
-        by_provider = {"claude": {}, "codex": {}, "kimi": {}, "antigravity": {}}
+        by_provider = {"claude": {}, "codex": {}, "kimi": {}}
         for row in response["files"]:
             if not isinstance(row, dict):
                 continue
@@ -335,10 +330,6 @@ class Client:
                 raise ProxyError("unsupported-credential")
             body = self._account_get(credential, self._kimi_usage_urls[region], {}, deadline)
             reading = parse_kimi(body, kimi_parser)
-        elif credential.provider == "antigravity":
-            body = self._account_request(credential, self._antigravity_usage_url, self._antigravity_quota_headers,
-                                         deadline, method="POST", body={})
-            reading = parse_antigravity(body)
         else:
             raise ProxyError("unsupported-credential")
         if not any((reading.get("weekly"), reading.get("scoped"), reading.get("week"), "session" in reading)):
@@ -359,11 +350,6 @@ class Client:
     def codex_reset_details(self, credential, *, deadline):
         return self._account_get(credential, CODEX_WHAM + "/rate-limit-reset-credits", CODEX_HEADERS,
                                  deadline, limit=EXTRA_RESPONSE_LIMIT)
-
-    def antigravity_credits(self, credential, *, deadline):
-        return self._account_request(credential, self._antigravity_load_url, self._antigravity_credit_headers,
-                                     deadline, method="POST", body={"metadata": {"ideType": "ANTIGRAVITY"}},
-                                     limit=EXTRA_RESPONSE_LIMIT)
 
     def affinity(self, *, deadline=None):
         until = time.monotonic() + 1
@@ -625,82 +611,6 @@ def parse_kimi(body, kimi_parser):
             reading["sessionUnknown"] = True
         else:
             reading["_sessionAbsent"] = True
-    return reading
-
-
-def antigravity_group_info(group, buckets):
-    ids = [str(bucket.get("bucketId") or "").casefold() for bucket in buckets]
-    display = group.get("displayName") if isinstance(group.get("displayName"), str) else ""
-    folded = display.strip().casefold()
-    gemini_ids = {bid for bid in ids if bid.startswith("gemini-")}
-    if gemini_ids.intersection(("gemini-weekly", "gemini-7d", "gemini-5h")) or not gemini_ids and folded in ("gemini", "gemini models"):
-        return "gemini", "Gemini"
-    if any(bid.startswith("3p-") for bid in ids) or ("claude" in folded and "gpt" in folded):
-        return "3p", "Claude & GPT"
-    if gemini_ids or "gemini" in folded:
-        return "", ""
-    name = display.strip()
-    if MODEL_NAME.fullmatch(name):
-        return name.casefold(), name
-    first = next((bid.split("-", 1)[0] for bid in ids if bid), "")
-    return (first, first) if first and MODEL_NAME.fullmatch(first) else ("", "")
-
-
-def antigravity_bucket_kind(bucket):
-    span = str(bucket.get("window") or "").strip().casefold()
-    bid = str(bucket.get("bucketId") or "").strip().casefold()
-    if span in ("weekly", "week", "7d") or bid.endswith("-weekly") or bid.endswith("-7d"):
-        return "week", WEEK
-    if span in ("5h", "five_hour", "session") or bid.endswith("-5h"):
-        return "session", SESSION
-    return None, None
-
-
-def parse_antigravity(body):
-    reading = {"scoped": []}
-    unknown_scoped = []
-    for raw_group in sequence(body.get("groups")):
-        group = record(raw_group)
-        buckets = [record(row) for row in sequence(group.get("buckets")) if isinstance(row, dict) and row.get("disabled") is not True]
-        if not buckets:
-            continue
-        key, label = antigravity_group_info(group, buckets)
-        if not label:
-            continue
-        week_win, week_id, week_seen = None, "", False
-        session_win, session_seen = None, False
-        for bucket in buckets:
-            period, length = antigravity_bucket_kind(bucket)
-            if period is None:
-                continue
-            rem = number(bucket.get("remainingFraction"))
-            reset = reset_time(bucket.get("resetTime"))
-            candidate = window((1.0 - rem) * 100.0, reset, length, period) if rem is not None and 0 <= rem <= 1 and reset is not None else None
-            if period == "week":
-                week_seen = True
-                if candidate and week_win is None:
-                    week_win = candidate
-                    bid = bucket.get("bucketId")
-                    week_id = bid if isinstance(bid, str) and ROUTING_ID.fullmatch(bid) else f"{key}-weekly"
-            else:
-                session_seen = True
-                if candidate and session_win is None:
-                    session_win = candidate
-        if key == "gemini":
-            if week_win:
-                reading.setdefault("weekly", {**week_win, "label": label, "id": "gemini-weekly"})
-            if session_win:
-                reading.setdefault("session", session_win)
-            elif session_seen:
-                reading["sessionUnknown"] = True
-            elif week_win:
-                reading["_sessionAbsent"] = True
-        elif week_win:
-            scoped_window(reading["scoped"], label, week_win, week_id)
-        elif week_seen:
-            unknown_scoped.append(week_id or f"{key}-weekly")
-    if unknown_scoped:
-        reading["_unknownScoped"] = sorted(unknown_scoped)
     return reading
 
 

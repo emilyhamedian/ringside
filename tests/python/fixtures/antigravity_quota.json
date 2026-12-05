@@ -1,38 +1,59 @@
 {
-  "groups": [
-    {
-      "displayName": "Gemini Models",
-      "buckets": [
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "response": "",
+  "duration_seconds": 0.42,
+  "num_turns": 0,
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 0
+  },
+  "command": {
+    "name": "/usage",
+    "data": {
+      "groups": [
         {
-          "bucketId": "gemini-weekly",
-          "window": "weekly",
-          "resetTime": "2026-11-29T21:19:45Z",
-          "remainingFraction": 0.62
+          "name": "Gemini Models",
+          "buckets": [
+            {
+              "id": "gemini-weekly",
+              "name": "Weekly",
+              "window": "weekly",
+              "reset_time": "2026-11-29T21:19:45Z",
+              "remaining_fraction": 0.62
+            },
+            {
+              "id": "gemini-5h",
+              "name": "5-hour",
+              "window": "5h",
+              "reset_time": "2026-11-23T02:19:45Z",
+              "remaining_fraction": 0.86
+            }
+          ]
         },
         {
-          "bucketId": "gemini-5h",
-          "window": "5h",
-          "resetTime": "2026-11-23T02:19:45Z",
-          "remainingFraction": 0.86
-        }
-      ]
-    },
-    {
-      "displayName": "Claude and GPT models",
-      "buckets": [
-        {
-          "bucketId": "3p-weekly",
-          "window": "weekly",
-          "resetTime": "2026-11-28T14:00:00Z",
-          "remainingFraction": 0.18
-        },
-        {
-          "bucketId": "3p-5h",
-          "window": "5h",
-          "resetTime": "2026-11-23T01:45:00Z",
-          "remainingFraction": 0.56
+          "name": "Claude and GPT models",
+          "buckets": [
+            {
+              "id": "3p-weekly",
+              "name": "Weekly",
+              "window": "weekly",
+              "reset_time": "2026-11-28T14:00:00Z",
+              "remaining_fraction": 0.18
+            },
+            {
+              "id": "3p-5h",
+              "name": "5-hour",
+              "window": "5h",
+              "reset_time": "2026-11-23T01:45:00Z",
+              "remaining_fraction": 0.56
+            }
+          ]
         }
       ]
     }
-  ]
+  }
 }

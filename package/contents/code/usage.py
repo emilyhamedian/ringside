@@ -57,8 +57,8 @@ polled, which a cached reading keeps. Status is one of "ok", "signed_out",
 "rate_limited" (with "retryAfter", the seconds until the provider is polled
 again) or "error", and the last two carry a "message" to show, a "reason"
 the widget can put in its own words ("offline", "timeout", "server",
-"rate-limited", "not-installed" when the Codex CLI isn't, "program" when the
-codex program chosen with --program can't be run, "expired" when Kimi's
+"rate-limited", "not-installed" when the Codex or Antigravity CLI isn't, "program" when the
+chosen program set with --program can't be run, "expired" when Kimi's
 only credential is a Kimi Code sign-in Kimi Code hasn't renewed, or OpenCode's
 Console sign-in has run out, "not-subscribed" when the OpenCode account has no
 Go subscription, "busy" when
@@ -109,15 +109,15 @@ seconds>, ...]}. "expires" lists when each reset expires, soonest first,
 for the resets the reply gives details of. It can be shorter than the count
 or empty, and a reset that never expires has no entry in it.
 
---program <provider>=<path> names the program to run for Claude, Codex or
-OpenCode, as the user chose it in Ringside's settings; ~ stands for the home
+--program <provider>=<path> names the program to run for Claude, Codex,
+OpenCode or Antigravity, as the user chose it in Ringside's settings; ~ stands for the home
 folder.
 Without one, the program is found by itself (see find_cli()). Their entries
 carry "program": {"path": <where it is, or "" when it isn't found>,
 "chosen": bool, "problem": "" or what keeps a chosen path from running:
 "missing", "not-executable" or "folder"}, looked up afresh on every run.
 
-Claude's, Codex's and OpenCode Go's entries carry "starter", the session
+Claude's, Codex's, OpenCode Go's and Antigravity's entries carry "starter", the session
 starter's state:
 {"enabled": bool, "on": [...], "windows": [...] or null, "state": ...,
 "at": <epoch seconds> or null, "next": <epoch seconds> or null, "reason":
@@ -150,7 +150,6 @@ time, makes it due at once (see replan_starters()).
 """
 
 import argparse
-import base64
 import calendar
 import concurrent.futures
 import contextlib
@@ -238,7 +237,7 @@ CACHE_FILE = CACHE_DIR / "usage.json"
 HISTORY_FILE = CACHE_DIR / "usage-history.json"
 LOCK_FILE = CACHE_DIR / "usage.lock"
 CACHE_TTL = 5 * 60
-PROXY_PROVIDERS = ("claude", "codex", "kimi", "antigravity")
+PROXY_PROVIDERS = ("claude", "codex", "kimi")
 PROXY_URL = "http://127.0.0.1:8317"
 PROXY_TIMEOUT = 15
 PROXY_WORKERS = 4
@@ -418,6 +417,7 @@ MESSAGES = {
     "wait-over": "{name}: the wait {who} asked for is over",
     "busy": "{name}: no check: another usage check held the lock for over {wait} s",
     "cli": "{name}: asking {cli} app-server",
+    "cli-usage": "{name}: asking {cli} usage",
     "cli-error": "{name}: app-server answered with an error, code {code}",
     "credential": "{name}: asking with {source}",
     "renewed": "{name}: renewed the {product} login",
@@ -462,7 +462,7 @@ def own_host(host):
     """host if it is one Ringside asks, else "": a cache that was tampered
     with can't put anything else in the journal."""
     return host if host in (CLAUDE_USAGE_URL.split("/")[2], CLAUDE_TOKEN_URL.split("/")[2], *KIMI_HOSTS.values(),
-                            OPENCODE_GO_URL.split("/")[2], ANTIGRAVITY_BASE_URL.split("/")[2]) else ""
+                            OPENCODE_GO_URL.split("/")[2]) else ""
 
 
 def failure_why(name, failure, asked=None, hold=None):
@@ -480,12 +480,12 @@ def failure_why(name, failure, asked=None, hold=None):
     if reason == "offline":
         return f"can't reach {host or 'the server'}"
     if reason == "timeout":
-        return f"{host} didn't answer in time" if host else f"the Codex CLI didn't answer in {ANSWER_TIMEOUT} s"
+        return f"{host} didn't answer in time" if host else f"{PRODUCTS[name]} didn't answer in {ANSWER_TIMEOUT} s"
     if reason == "server":
         status = failure.get("httpStatus")
         return f"{host or 'the server'} answered with " + (f"HTTP {status}" if type(status) is int else "an error")
     if reason == "not-installed":
-        return "the codex CLI isn't installed"
+        return f"the {CLI_COMMANDS.get(name, name)} CLI isn't installed"
     if reason == "expired":
         return f"the {PRODUCTS[name]} sign-in has expired"
     if reason == "not-subscribed":
@@ -1529,227 +1529,119 @@ def opencode_usage():
 
 # --- Antigravity -----------------------------------------------------------
 
-# Google's quota summary can omit Gemini unless the request uses the hub
-# client identity. The credit endpoint uses the desktop client identity.
-ANTIGRAVITY_BASE_URL = "https://daily-cloudcode-pa.googleapis.com"
-ANTIGRAVITY_QUOTA_URL = ANTIGRAVITY_BASE_URL + "/v1internal:retrieveUserQuotaSummary"
-ANTIGRAVITY_LOAD_URL = ANTIGRAVITY_BASE_URL + "/v1internal:loadCodeAssist"
-ANTIGRAVITY_QUOTA_USER_AGENT = "antigravity/hub/2.24.0 (aidev_client; os_type=linux; arch=x64; cl=963137146)"
-ANTIGRAVITY_CREDIT_USER_AGENT = "antigravity/2.24.0 linux/amd64"
-ANTIGRAVITY_HEADERS = {
-    "Content-Type": "application/json",
-    "Accept": "application/json",
-    "Accept-Encoding": "gzip",
-}
-ANTIGRAVITY_GEMINI_DIR = Path(os.environ.get("GEMINI_DIR") or Path.home() / ".gemini")
-ANTIGRAVITY_T3_DIR = Path.home() / ".t3" / "userdata" / "providers" / "antigravity"
-ANTIGRAVITY_IDE_DBS = (
-    CONFIG_HOME / "Antigravity" / "User" / "globalStorage" / "state.vscdb",
-    Path.home() / ".antigravity" / "User" / "globalStorage" / "state.vscdb",
-)
-# Read-only lookup in the desktop keyring when secret-tool is present. Tests
-# set this to False so they never touch the host's keyring.
-ANTIGRAVITY_KEYRING = True
-# zalando/go-keyring stores `agy`'s OAuth payload under service="gemini",
-# username="antigravity" in the Freedesktop Secret Service; fall back to
-# service="antigravity" for setups keyed by the product name.
-ANTIGRAVITY_KEYRING_LOOKUPS = (
-    ("service", "gemini", "username", "antigravity"),
-    ("service", "antigravity"),
-)
-ANTIGRAVITY_GOOGLE_TOKEN = re.compile(r"ya29\.[A-Za-z0-9._-]{20,}")
+# Ringside asks the unmodified Antigravity CLI (`agy`) for quotas (`agy usage
+# --json`) and AI Credits (`agy -p /credits --output-format json`), and uses
+# `agy acp --stdio` for the opt-in session starter. It never reads Antigravity
+# OAuth tokens or calls Google's internal APIs directly.
 ANTIGRAVITY_SIGNED_OUT = re.compile(
-    r"not logged in|not signed in|logged out|unauthori[sz]ed|login required|no browser|agy acp --login",
+    r"please sign in|not logged in|not signed in|logged out|authentication required|"
+    r"authentication expired|unauthori[sz]ed|unauthenticated|login required|no browser|agy acp --login",
     re.IGNORECASE,
 )
+ANTIGRAVITY_API_KEY = re.compile(r"not available with a gemini api key", re.IGNORECASE)
+ANTIGRAVITY_RATE_LIMITED = re.compile(r"\b429\b|rate[ -]?limit|too many requests|resource_exhausted", re.IGNORECASE)
+ANTIGRAVITY_TIMEOUT = re.compile(r"i/o timeout|context deadline exceeded|client\.timeout|timed out|deadline exceeded",
+                                 re.IGNORECASE)
+ANTIGRAVITY_OFFLINE = re.compile(
+    r"no such host|dial tcp|connection refused|network is unreachable|temporary failure in name resolution|"
+    r"connection reset|broken pipe|\beof\b|\btls:",
+    re.IGNORECASE,
+)
+ANTIGRAVITY_SERVER = re.compile(r"quota backend is unavailable|\b50[0-9]\b|service unavailable|internal error",
+                                re.IGNORECASE)
+ANTIGRAVITY_NO_CREDITS = re.compile(r"no credits info found|not available with a gemini api key", re.IGNORECASE)
+ANTIGRAVITY_UNKNOWN_USAGE = re.compile(r'unexpected argument "usage"', re.IGNORECASE)
 
 
-def parse_antigravity_oauth(data, now):
-    """Extract (access_token, identity, is_expired, refreshable) from a stored
-    Antigravity OAuth JSON object, or None when it holds no usable token."""
-    if not isinstance(data, dict):
-        return None
-    record = data.get("token") if isinstance(data.get("token"), dict) else data
-    if not isinstance(record, dict):
-        return None
-    access = record.get("access_token") or record.get("accessToken") or record.get("apiKey")
-    if not usable(access):
-        return None
-    refresh = record.get("refresh_token") or record.get("refreshToken")
-    refresh = refresh if usable(refresh) else None
-    raw_expiry = record.get("expiry", record.get("expires_at", record.get("expiresAt")))
-    expiry = None
-    if type(raw_expiry) in (int, float) and math.isfinite(raw_expiry):
-        expiry = int(raw_expiry / 1000) if raw_expiry > 1e12 else int(raw_expiry)
-    elif isinstance(raw_expiry, str):
-        expiry = epoch_seconds(raw_expiry)
-    is_expired = expiry is not None and expiry - now <= SIGN_IN_MARGIN
-    identity = hashlib.sha256((refresh or access).encode()).hexdigest()
-    return access, identity, is_expired, refresh is not None
+def antigravity_cli(binary, args, timeout):
+    """Run `agy` in WORK_DIR with no input and return (exit_code, stdout, stderr).
 
-
-def antigravity_file_credential(path, source, acp, now):
-    try:
-        data = read_json(path)
-    except (OSError, ValueError):
-        return None
-    parsed = parse_antigravity_oauth(data, now)
-    if parsed is None:
-        return None
-    access, identity, is_expired, refreshable = parsed
-    return {"source": source, "token": access, "identity": identity, "expired": is_expired,
-            "refreshable": refreshable, "acp": acp, "path": path}
-
-
-def antigravity_keyring_credentials(now):
-    """Read an Antigravity OAuth payload from the desktop Secret Service when
-    secret-tool is available, without prompting or blocking."""
-    if not ANTIGRAVITY_KEYRING or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
-        return []
-    tool = shutil.which("secret-tool")
-    if not tool:
-        return []
-    for query in ANTIGRAVITY_KEYRING_LOOKUPS:
+    It runs in its own session and kills the whole process group on exit or
+    timeout. Both streams go to private temp files so a surviving grandchild
+    cannot stall the read.
+    """
+    reason = "program" if PROGRAMS.get("antigravity") else "not-installed"
+    private_state_dir()
+    WORK_DIR.mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryFile(dir=STATE_DIR) as out, tempfile.TemporaryFile(dir=STATE_DIR) as err:
         try:
-            result = subprocess.run([tool, "lookup", *query], stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=2, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            return []
-        if result.returncode != 0 or not result.stdout:
-            continue
-        text = result.stdout.decode("utf-8", "ignore").strip()
-        if not text:
-            continue
-        with contextlib.suppress(ValueError):
-            parsed = parse_antigravity_oauth(json.loads(text), now)
-            if parsed is not None:
-                access, identity, is_expired, refreshable = parsed
-                return [{"source": "Antigravity's keyring sign-in", "token": access, "identity": identity,
-                         "expired": is_expired, "refreshable": refreshable,
-                         "acp": (ANTIGRAVITY_GEMINI_DIR, "antigravity-cli"), "path": None}]
-        if usable(text) and text.startswith("ya29."):
-            return [{"source": "Antigravity's keyring sign-in", "token": text,
-                     "identity": hashlib.sha256(text.encode()).hexdigest(), "expired": False,
-                     "refreshable": False, "acp": None, "path": None}]
-    return []
+            proc = subprocess.Popen(
+                [binary, *args],
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=err,
+                cwd=WORK_DIR,
+                env=cli_environment("GEMINI_DIR"),
+                start_new_session=True,
+            )
+        except OSError as exc:
+            raise CheckFailed(f"can't run the agy CLI: {exc.strerror or 'unknown error'}", reason) from exc
+        timed_out = False
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            code = -1
+        finally:
+            with contextlib.suppress(ProcessLookupError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                proc.wait()
+        out.seek(0)
+        err.seek(0)
+        out_text = out.read().decode("utf-8", "replace")
+        err_text = err.read().decode("utf-8", "replace")
+        if timed_out:
+            if ANTIGRAVITY_SIGNED_OUT.search(err_text) or ANTIGRAVITY_SIGNED_OUT.search(out_text):
+                raise SignedOut()
+            raise CheckFailed(f"no answer from the agy CLI in {timeout} s", "timeout", retryable=True)
+        return code, out_text, err_text
 
 
-def antigravity_ide_value(raw, now):
-    """Parse one ItemTable value from Antigravity IDE's state.vscdb."""
-    if not isinstance(raw, (str, bytes)):
-        return None
-    text = raw.decode("utf-8", "ignore") if isinstance(raw, bytes) else raw
-    with contextlib.suppress(ValueError):
-        parsed = parse_antigravity_oauth(json.loads(text), now)
-        if parsed is not None:
-            return parsed
-    # Unified state sync values can be base64-encoded JSON or protobuf bytes.
+def antigravity_decode_json(text):
+    """Decode one JSON object from `agy` stdout, ignoring stray log lines."""
     stripped = text.strip()
-    if stripped and len(stripped) <= 65536:
+    if not stripped:
+        return None
+    with contextlib.suppress(ValueError):
+        parsed = json.loads(stripped)
+        if isinstance(parsed, dict):
+            return parsed
+    for line in reversed(stripped.splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
         with contextlib.suppress(ValueError):
-            decoded = base64.b64decode(stripped, validate=False)
-            with contextlib.suppress(ValueError, UnicodeDecodeError):
-                parsed = parse_antigravity_oauth(json.loads(decoded.decode("utf-8")), now)
-                if parsed is not None:
-                    return parsed
-            match = ANTIGRAVITY_GOOGLE_TOKEN.search(decoded.decode("latin-1"))
-            if match and usable(match.group(0)):
-                token = match.group(0)
-                return token, hashlib.sha256(token.encode()).hexdigest(), False, False
+            parsed = json.loads(line)
+            if isinstance(parsed, dict):
+                return parsed
     return None
 
 
-def antigravity_ide_credentials(now):
-    """Read-only lookup in Antigravity IDE's SQLite state database."""
-    if not sqlite3:
-        return []
-    found = []
-    for database in ANTIGRAVITY_IDE_DBS:
-        if not database.exists():
-            continue
-        try:
-            connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=2)
-            try:
-                rows = connection.execute(
-                    "SELECT key, value FROM ItemTable WHERE key IN "
-                    "('antigravityAuthStatus', 'antigravityUnifiedStateSync.oauthToken')"
-                ).fetchall()
-            finally:
-                connection.close()
-        except sqlite3.Error:
-            continue
-        for _, value in rows:
-            parsed = antigravity_ide_value(value, now)
-            if parsed is not None:
-                access, identity, is_expired, refreshable = parsed
-                found.append({"source": "Antigravity IDE's sign-in", "token": access, "identity": identity,
-                              "expired": is_expired, "refreshable": refreshable, "acp": None, "path": None})
-    return found
-
-
-def antigravity_t3_credentials(now):
-    """Antigravity OAuth tokens stored by T3 Code, newest file first."""
-    if not ANTIGRAVITY_T3_DIR.is_dir():
-        return []
-    paths = []
-    for candidate in ANTIGRAVITY_T3_DIR.glob("*/antigravity-acp/antigravity-oauth-token"):
-        with contextlib.suppress(OSError):
-            paths.append((candidate.stat().st_mtime_ns, str(candidate), candidate))
-    paths.sort(reverse=True)
-    found = []
-    for _, _, path in paths:
-        acp = (path.parent.parent, path.parent.name)
-        cred = antigravity_file_credential(path, "T3 Code's Antigravity sign-in", acp, now)
-        if cred is not None:
-            found.append(cred)
-    return found
-
-
-def antigravity_credentials(now):
-    """Discover Antigravity OAuth credentials across the CLI, standalone app,
-    OS keyring, Antigravity IDE and T3 Code, split into (fresh, expired)."""
-    candidates = []
-    static_files = (
-        (ANTIGRAVITY_GEMINI_DIR / "antigravity-cli" / "antigravity-oauth-token",
-         "Antigravity CLI's sign-in", (ANTIGRAVITY_GEMINI_DIR, "antigravity-cli")),
-        (ANTIGRAVITY_GEMINI_DIR / "antigravity" / "antigravity-oauth-token",
-         "Antigravity's sign-in", (ANTIGRAVITY_GEMINI_DIR, "antigravity")),
-        (ANTIGRAVITY_GEMINI_DIR / "antigravity" / "jetski-standalone-oauth-token",
-         "Antigravity's sign-in", None),
-        (ANTIGRAVITY_GEMINI_DIR / "jetski-standalone-oauth-token",
-         "Antigravity's sign-in", None),
-    )
-    for path, source, acp in static_files:
-        if cred := antigravity_file_credential(path, source, acp, now):
-            candidates.append(cred)
-    candidates.extend(antigravity_keyring_credentials(now))
-    candidates.extend(antigravity_ide_credentials(now))
-    candidates.extend(antigravity_t3_credentials(now))
-    fresh_list, expired_list, seen = [], [], set()
-    for cred in candidates:
-        key = (cred["token"], cred["acp"])
-        if key in seen:
-            continue
-        seen.add(key)
-        (expired_list if cred["expired"] else fresh_list).append(cred)
-    return fresh_list, expired_list
-
-
-def antigravity_fresh_token(now=None):
-    """Return (token, identity) for the first unexpired Antigravity login, or
-    None. Never triggers an OAuth renewal."""
-    fresh_list, _ = antigravity_credentials(time.time() if now is None else now)
-    if fresh_list:
-        return fresh_list[0]["token"], fresh_list[0]["identity"]
-    return None
-
-
-def antigravity_acp_command(binary, acp):
-    argv = [binary, "acp", "--stdio", "--disable-telemetry"]
-    if acp is not None:
-        gemini_dir, app_data_dir = acp
-        argv.extend(["--gemini-dir", str(gemini_dir), "--app-data-dir", app_data_dir])
-    return argv
+def antigravity_raise_error(code, out_text, err_text, payload, *, action="usage"):
+    """Translate a failed `agy` run into Ringside's fixed error types without
+    carrying raw CLI text or account details into reports or the journal."""
+    parts = [err_text]
+    if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+        parts.insert(0, payload["error"])
+    elif out_text:
+        parts.append(out_text)
+    detail = "\n".join(part for part in parts if part)
+    if ANTIGRAVITY_SIGNED_OUT.search(detail):
+        raise SignedOut()
+    if ANTIGRAVITY_API_KEY.search(detail):
+        raise CheckFailed("Antigravity usage is not available with a Gemini API key", "other")
+    if action == "usage" and code == 2 and ANTIGRAVITY_UNKNOWN_USAGE.search(detail):
+        raise CheckFailed("update the agy CLI to check Antigravity usage", "other")
+    if ANTIGRAVITY_RATE_LIMITED.search(detail):
+        raise RateLimited(RETRY_AFTER_DEFAULT)
+    if ANTIGRAVITY_TIMEOUT.search(detail):
+        raise CheckFailed("the agy CLI request timed out", "timeout", retryable=True)
+    if ANTIGRAVITY_OFFLINE.search(detail):
+        raise CheckFailed("the agy CLI couldn't reach Google", "offline", retryable=True)
+    if ANTIGRAVITY_SERVER.search(detail):
+        raise CheckFailed("Antigravity answered with an error", "server")
+    raise RuntimeError(f"the agy CLI failed to read {action}")
 
 
 def stop_process_group(proc):
@@ -1762,28 +1654,13 @@ def stop_process_group(proc):
         proc.wait(timeout=5)
 
 
-# T3 Code and SSH sessions keep `agy`'s OAuth token in a per-directory file
-# instead of the desktop keyring. Running `agy acp` against a file-backed
-# token without telling it to stay in file storage lets compositeTokenStorage
-# migrate the token into the keyring and delete the file, signing the owning
-# tool out. Setting SSH_CONNECTION matches how T3 Code selects file storage,
-# and dropping DBUS_SESSION_BUS_ADDRESS ensures it cannot reach the Secret
-# Service even if that heuristic changes.
-def antigravity_acp_environment(file_storage=False):
-    env = cli_environment("GEMINI_DIR")
-    if file_storage:
-        env.pop("DBUS_SESSION_BUS_ADDRESS", None)
-        env["SSH_CONNECTION"] = "127.0.0.1 0 127.0.0.1 0"
-    return env
-
-
-def antigravity_acp_start(binary, acp, file_storage=False):
+def antigravity_acp_start(binary):
     private_state_dir()
     WORK_DIR.mkdir(mode=0o700, exist_ok=True)
     return subprocess.Popen(
-        antigravity_acp_command(binary, acp),
+        [binary, "acp", "--stdio", "--disable-telemetry"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        cwd=WORK_DIR, env=antigravity_acp_environment(file_storage=file_storage),
+        cwd=WORK_DIR, env=cli_environment("GEMINI_DIR"),
         text=True, start_new_session=True,
     )
 
@@ -1809,43 +1686,12 @@ def antigravity_acp_call(proc, req_id, method, params, deadline):
     raise RuntimeError("agy acp closed before answering")
 
 
-def antigravity_refresh(acp, file_storage=False):
-    """Ask `agy acp --stdio` to silently renew an expired OAuth token via
-    initialize + authenticate, sending no prompt and spending no quota."""
-    binary, reason = cli_or_reason("antigravity")
-    if reason or not binary:
-        return False
-    deadline = time.monotonic() + ANSWER_TIMEOUT
-    try:
-        proc = antigravity_acp_start(binary, acp, file_storage=file_storage)
-    except OSError:
-        return False
-    try:
-        antigravity_acp_call(proc, 1, "initialize", {
-            "protocolVersion": 1, "clientCapabilities": {},
-            "clientInfo": {"name": "ringside", "version": VERSION},
-        }, deadline)
-        antigravity_acp_call(proc, 2, "authenticate", {"methodId": "oauth-personal"}, deadline)
-        return True
-    except (OSError, TimeoutError, AppServerError, RuntimeError):
-        return False
-    finally:
-        stop_process_group(proc)
-
-
-def antigravity_reread(candidate, now):
-    """Re-read a candidate's token after `agy acp` renewed it."""
-    if candidate["path"] is not None:
-        return antigravity_file_credential(candidate["path"], candidate["source"], candidate["acp"], now)
-    for item in antigravity_keyring_credentials(now):
-        if item["acp"] == candidate["acp"]:
-            return item
-    return None
-
-
 def antigravity_group_info(group, buckets):
-    ids = [str(bucket.get("bucketId") or "").casefold() for bucket in buckets]
-    display = group.get("displayName") if isinstance(group.get("displayName"), str) else ""
+    ids = [str(bucket.get("id") or bucket.get("bucketId") or "").casefold() for bucket in buckets]
+    raw_name = group.get("name")
+    if not isinstance(raw_name, str) or not raw_name.strip():
+        raw_name = group.get("displayName")
+    display = raw_name if isinstance(raw_name, str) else ""
     folded = display.strip().casefold()
     gemini_ids = {bid for bid in ids if bid.startswith("gemini-")}
     if gemini_ids.intersection(("gemini-weekly", "gemini-7d", "gemini-5h")) or not gemini_ids and folded in ("gemini", "gemini models"):
@@ -1864,16 +1710,19 @@ def antigravity_group_info(group, buckets):
 
 def antigravity_bucket_kind(bucket):
     span = str(bucket.get("window") or "").strip().casefold()
-    bid = str(bucket.get("bucketId") or "").strip().casefold()
-    if span in ("weekly", "week", "7d") or bid.endswith("-weekly") or bid.endswith("-7d"):
+    bid = str(bucket.get("id") or bucket.get("bucketId") or "").strip().casefold()
+    bname = str(bucket.get("name") or "").strip().casefold()
+    if (span in ("weekly", "week", "7d") or bid.endswith("-weekly") or bid.endswith("-7d")
+            or bname in ("weekly", "week", "7d", "weekly limit")):
         return "week", WEEK_SECONDS
-    if span in ("5h", "five_hour", "session") or bid.endswith("-5h"):
+    if (span in ("5h", "five_hour", "session", "5-hour", "5 hour") or bid.endswith("-5h")
+            or bname in ("5h", "5-hour", "5 hour", "5-hour limit", "session")):
         return "session", SESSION_SECONDS
     return None, None
 
 
 def parse_antigravity(body):
-    """Read a v1internal:retrieveUserQuotaSummary reply.
+    """Read an `agy usage --json` reply (or its inner `command.data` payload).
 
     Antigravity tracks separate rolling weekly and 5-hour quotas for Gemini
     Models and Claude and GPT models. Gemini's weekly quota becomes "weekly"
@@ -1882,7 +1731,10 @@ def parse_antigravity(body):
     Claude & GPT's 5-hour quota goes into "extraSessions" for the popup bars
     and dual-group session starter. Each slot is independent, so an omitted
     Gemini week never inherits another model or period's quota."""
-    groups = body.get("groups") if isinstance(body, dict) else None
+    payload = body
+    if isinstance(body, dict) and isinstance(body.get("command"), dict) and isinstance(body["command"].get("data"), dict):
+        payload = body["command"]["data"]
+    groups = payload.get("groups") if isinstance(payload, dict) else None
     if not isinstance(groups, list):
         raise RuntimeError("no quota groups in Antigravity reply")
     reading = {"scoped": []}
@@ -1905,14 +1757,27 @@ def parse_antigravity(body):
             kind, length = antigravity_bucket_kind(bucket)
             if kind is None:
                 continue
-            rem = bucket.get("remainingFraction")
+            rem = bucket.get("remaining_fraction")
+            if rem is None:
+                rem = bucket.get("remainingFraction")
             if not finite_share(rem) or not 0 <= rem <= 1:
                 continue
-            reset = epoch_seconds(bucket.get("resetTime"))
-            if reset is None:
-                continue
+            raw_reset = bucket.get("reset_time")
+            if raw_reset is None:
+                raw_reset = bucket.get("resetTime")
+            if raw_reset in (None, ""):
+                reset = None
+            else:
+                reset = epoch_seconds(raw_reset)
+                if reset is None:
+                    continue
+                if reset <= 0:
+                    reset = None
             win = window_from((1.0 - rem) * 100.0, reset, length)
-            bid = bucket.get("bucketId") if isinstance(bucket.get("bucketId"), str) else ""
+            raw_bid = bucket.get("id")
+            if not isinstance(raw_bid, str) or not raw_bid:
+                raw_bid = bucket.get("bucketId")
+            bid = raw_bid if isinstance(raw_bid, str) else ""
             if kind == "week" and week_win is None:
                 week_win = win
                 week_id = bid or f"{key}-weekly"
@@ -1937,62 +1802,39 @@ def parse_antigravity(body):
 
 
 def antigravity_usage():
-    """Ask Antigravity with each discovered credential in turn. When a token's
-    1-hour access token has expired and `agy` is available, renew it silently
-    via `agy acp --stdio` (sending no prompt) and retry once."""
-    now = time.time()
-    fresh_list, expired_list = antigravity_credentials(now)
-    if not fresh_list and not expired_list:
-        raise SignedOut()
+    """Ask the official Antigravity CLI (`agy usage --json`) for the account's
+    quota windows without starting a conversation or reading OAuth tokens."""
+    binary, reason = cli_or_reason("antigravity")
+    if reason == "program":
+        raise CheckFailed("the agy program set in Settings can't be run", reason)
+    if reason:
+        raise CheckFailed("agy CLI not found", reason)
+    event("debug", "antigravity", "cli-usage", cli=shown_path(binary))
+    code, out_text, err_text = antigravity_cli(binary, ["usage", "--json"], ANSWER_TIMEOUT)
+    payload = antigravity_decode_json(out_text)
+    if code != 0 or not isinstance(payload, dict) or payload.get("status") == "ERROR":
+        antigravity_raise_error(code, out_text, err_text, payload, action="usage")
+    reading = parse_antigravity(payload)
+    context = CREDITS_CONTEXT.get()
+    if context is not None:
+        context["observed"]["antigravity"] = {"binary": binary}
+    return reading
 
-    def query(candidate):
-        event("debug", "antigravity", "credential", source=candidate["source"])
-        body = http_json(ANTIGRAVITY_QUOTA_URL,
-                         {**ANTIGRAVITY_HEADERS, "User-Agent": ANTIGRAVITY_QUOTA_USER_AGENT,
-                          "Authorization": f"Bearer {candidate['token']}"}, {})
-        context = CREDITS_CONTEXT.get()
-        if context is not None:
-            context["observed"]["antigravity"] = {"token": candidate["token"], "identity": candidate["identity"]}
-        return parse_antigravity(body)
 
-    tried_refresh = set()
-    had_expired = bool(expired_list)
-
-    for candidate in fresh_list:
-        try:
-            return query(candidate)
-        except SignedOut:
-            acp = candidate["acp"]
-            file_storage = candidate["path"] is not None
-            key = (acp, file_storage)
-            if acp is not None and candidate["refreshable"] and key not in tried_refresh:
-                tried_refresh.add(key)
-                if antigravity_refresh(acp, file_storage=file_storage):
-                    renewed = antigravity_reread(candidate, time.time())
-                    if renewed and not renewed["expired"]:
-                        event("debug", "antigravity", "renewed", product=PRODUCTS["antigravity"])
-                        with contextlib.suppress(SignedOut):
-                            return query(renewed)
-                had_expired = True
-
-    for candidate in expired_list:
-        acp = candidate["acp"]
-        file_storage = candidate["path"] is not None
-        key = (acp, file_storage)
-        if acp is None or not candidate["refreshable"] or key in tried_refresh:
-            continue
-        tried_refresh.add(key)
-        if not antigravity_refresh(acp, file_storage=file_storage):
-            continue
-        renewed = antigravity_reread(candidate, time.time())
-        if renewed and not renewed["expired"]:
-            event("debug", "antigravity", "renewed", product=PRODUCTS["antigravity"])
-            with contextlib.suppress(SignedOut):
-                return query(renewed)
-
-    if had_expired:
-        raise CheckFailed("Antigravity's sign-in has expired; open Antigravity to renew it", "expired")
-    raise SignedOut()
+def antigravity_credits_read(binary):
+    """Ask `agy -p /credits --output-format json` for remaining AI Credits."""
+    args = ["-p", "/credits", "--output-format", "json", "--print-timeout", f"{CREDITS_TIMEOUT}s"]
+    code, out_text, err_text = antigravity_cli(binary, args, CREDITS_TIMEOUT + 2)
+    payload = antigravity_decode_json(out_text)
+    detail = "\n".join(part for part in (
+        payload.get("error") if isinstance(payload, dict) and isinstance(payload.get("error"), str) else "",
+        err_text,
+    ) if part)
+    if ANTIGRAVITY_NO_CREDITS.search(detail):
+        return {"status": "ERROR", "error": detail}
+    if code != 0 or not isinstance(payload, dict) or payload.get("status") == "ERROR":
+        antigravity_raise_error(code, out_text, err_text, payload, action="credits")
+    return payload
 
 
 # --- prepaid credits -------------------------------------------------------
@@ -2124,47 +1966,49 @@ def parse_kimi_credits(raw, region):
 
 
 def parse_antigravity_credits(body):
-    """Return Antigravity's AI Credits balance from v1internal:loadCodeAssist.
-
-    The paid tier carries availableCredits entries; GOOGLE_ONE_AI holds the
-    integer creditAmount (omitted in proto3 JSON when 0)."""
+    """Return Antigravity's AI Credits balance from `agy -p /credits --output-format json`."""
     if not isinstance(body, dict):
         raise ValueError("invalid credits")
-    paid = body.get("paidTier")
-    credits = paid.get("availableCredits") if isinstance(paid, dict) else body.get("availableCredits")
-    if not isinstance(credits, list):
+    if body.get("status") == "ERROR":
+        err = str(body.get("error") or "")
+        if ANTIGRAVITY_NO_CREDITS.search(err):
+            return "unavailable", None
+        raise ValueError("invalid credits")
+    data = body
+    if isinstance(body.get("command"), dict) and isinstance(body["command"].get("data"), dict):
+        data = body["command"]["data"]
+    raw = data.get("remaining_credits")
+    if raw is None:
         return "unavailable", None
-    matched = [row for row in credits if isinstance(row, dict) and row.get("creditType") == "GOOGLE_ONE_AI"]
-    if not matched:
-        return ("ok", None) if isinstance(paid, dict) else ("unavailable", None)
-    total = 0
-    for row in matched:
-        raw = row.get("creditAmount", 0)
-        if type(raw) is int and raw >= 0:
-            total += raw
-        elif isinstance(raw, str) and re.fullmatch(r"[0-9]{1,18}", raw):
-            total += int(raw)
-        else:
-            raise ValueError("invalid credits")
+    if type(raw) is int and raw >= 0:
+        total = raw
+    elif isinstance(raw, str) and re.fullmatch(r"[0-9]{1,18}", raw):
+        total = int(raw)
+    else:
+        raise ValueError("invalid credits")
     return "ok", {"amount": total, "currency": "", "precision": 0} if total > 0 else None
 
 
-def credit_snapshot(name, record, observed=None):
+def credit_snapshot(name, record, observed=None, provider_report=None):
     """Return what ties a balance to the login it was read with. For Claude
     that's (identity, organisation); for Codex, the digest of its login
-    file. For Antigravity it's the digest of the active credential's refresh
-    or access token. For Kimi it's the digest of the credential this run's
-    usage check used or, in a run that didn't check, of the credential the
-    balance was last read with."""
+    file. For Antigravity it's the digest of the `agy` CLI path while signed
+    in. For Kimi it's the digest of the credential this run's usage check
+    used or, in a run that didn't check, of the credential the balance was
+    last read with."""
     if name == "claude":
         return claude_credit_identity()
     if name == "codex":
         return credential_digest(CODEX_AUTH)
     if name == "antigravity":
-        if (observed or {}).get("identity"):
-            return observed["identity"]
-        fresh_token = antigravity_fresh_token()
-        return fresh_token[1] if fresh_token else (record if isinstance(record, dict) else {}).get("identity")
+        if isinstance(provider_report, dict) and provider_report.get("status") == "signed_out":
+            return None
+        binary = (observed or {}).get("binary")
+        if not binary and (not isinstance(provider_report, dict) or provider_report.get("status") == "ok"):
+            binary, _ = cli_or_reason("antigravity")
+        if binary:
+            return hashlib.sha256(("agy:" + binary).encode()).hexdigest()
+        return (record if isinstance(record, dict) else {}).get("identity")
     return (observed or {}).get("identity") or (record if isinstance(record, dict) else {}).get("identity")
 
 
@@ -2245,7 +2089,7 @@ def collect_credits(cache, providers, now, started):
     for name in context["eligible"] & providers.keys():
         record = records.setdefault(name, {})
         observed = context["observed"].get(name, {})
-        snapshot = credit_snapshot(name, record, observed)
+        snapshot = credit_snapshot(name, record, observed, providers[name])
         identity = snapshot[0] if name == "claude" and snapshot else snapshot
         if not identity or record.get("identity") != identity:
             # Retain the attempt deadline across login changes and missing files.
@@ -2283,17 +2127,12 @@ def collect_credits(cache, providers, now, started):
                 cache["_credits"] = records
                 write_private(CACHE_FILE, cache)
                 try:
-                    token = observed.get("token")
-                    if not token:
-                        fresh_token = antigravity_fresh_token()
-                        if not fresh_token or fresh_token[1] != identity:
+                    binary = observed.get("binary")
+                    if not binary:
+                        binary, reason = cli_or_reason("antigravity")
+                        if reason or not binary:
                             raise SignedOut()
-                        token = fresh_token[0]
-                    body = http_json(ANTIGRAVITY_LOAD_URL,
-                                     {**ANTIGRAVITY_HEADERS, "User-Agent": ANTIGRAVITY_CREDIT_USER_AGENT,
-                                      "Authorization": f"Bearer {token}"},
-                                     {"metadata": {"ideType": "ANTIGRAVITY"}},
-                                     timeout=CREDITS_TIMEOUT, redirects=False, max_bytes=65536)
+                    body = antigravity_credits_read(binary)
                     status, balance = parse_antigravity_credits(body)
                     record.update(status=status, balance=balance,
                                   spent=credits_spent(record, balance) if status == "ok" else False,
@@ -2307,8 +2146,6 @@ def collect_credits(cache, providers, now, started):
                 except Exception as err:  # noqa: BLE001 - no response text leaves this path
                     reason = getattr(err, "reason", "other")
                     record.update(status="error", reason=reason if reason in ("offline", "timeout", "server") else "other")
-                    if getattr(err, "status", None) == 403:
-                        record["retryAt"] = now + math.ceil(time.monotonic() - started) + 3600
         else:
             wait = max(anthropic_hold(cache, now), held(cache.get(name), now, PROGRAMS.get(name, "")))
             if wait:
@@ -2612,12 +2449,7 @@ def proxy_backend():
 def proxy_client(url, key):
     return proxy_backend().Client(url, key, claude_usage_url=CLAUDE_USAGE_URL + CLAUDE_USAGE_QUERY,
                                   claude_profile_url=CLAUDE_OAUTH_URL + "/profile", claude_headers=CLAUDE_READ_HEADERS,
-                                  kimi_usage_urls=KIMI_USAGE_URLS, antigravity_usage_url=ANTIGRAVITY_QUOTA_URL,
-                                  antigravity_load_url=ANTIGRAVITY_LOAD_URL,
-                                  antigravity_quota_headers={"Content-Type": "application/json",
-                                                             "User-Agent": ANTIGRAVITY_QUOTA_USER_AGENT},
-                                  antigravity_credit_headers={"Content-Type": "application/json",
-                                                              "User-Agent": ANTIGRAVITY_CREDIT_USER_AGENT})
+                                  kimi_usage_urls=KIMI_USAGE_URLS)
 
 
 def read_proxy_cache():
@@ -2638,7 +2470,7 @@ def write_proxy_cache(cache):
 
 def proxy_paused_starters(cache):
     names = cache.get("_starterPaused")
-    return {name for name in STARTERS if isinstance(names, list) and name in names}
+    return {name for name in STARTERS if name in PROXY_PROVIDERS and isinstance(names, list) and name in names}
 
 
 def proxy_failure(reason, finished, retry_after=None):
@@ -2670,8 +2502,6 @@ def proxy_reading_extras(name, body, region, now, eligible):
         extra_usage = body.get("extra_usage")
         if isinstance(extra_usage, dict) and type(enabled := extra_usage.get("is_enabled")) is bool:
             extras["_creditsEnabled"] = enabled
-        return extras
-    if name == "antigravity":
         return extras
 
     if name == "codex":
@@ -2796,9 +2626,8 @@ def proxy_read_extras(backend, client, work, now, started, deadline, eligible, p
         banked = reading.get("bankedResets")
         claude = (credential.provider == "claude" and "claude" in eligible
                   and record.get("creditsEnabled") is not False)
-        antigravity = (credential.provider == "antigravity" and "antigravity" in eligible)
         codex = (credential.provider == "codex" and banked and len(banked["expires"]) < banked["count"])
-        if not (claude or antigravity or codex):
+        if not (claude or codex):
             continue
         # Rotate accounts that missed the last budget ahead of those already checked.
         # Save the attempt before the GET so an interrupted run still observes the interval.
@@ -2815,10 +2644,6 @@ def proxy_read_extras(backend, client, work, now, started, deadline, eligible, p
                 reply = client.claude_credits(credential, org=org, prepaid_request=claude_prepaid_request,
                                               deadline=account_deadline)
                 proxy_store_credit(record, "ok", parse_claude_credits(reply), now)
-            elif antigravity:
-                reply = client.antigravity_credits(credential, deadline=account_deadline)
-                status, balance = parse_antigravity_credits(reply)
-                proxy_store_credit(record, status, balance, now)
             else:
                 reply = client.codex_reset_details(credential, deadline=account_deadline)
                 details = codex_banked_resets(reply)
@@ -2835,13 +2660,13 @@ def proxy_read_extras(backend, client, work, now, started, deadline, eligible, p
             retry_after = 3600 if reason == "upstream-auth" else getattr(err, "retry_after", None)
             finished = now + math.ceil(time.monotonic() - started)
             failure = proxy_failure(reason, finished, retry_after)
-            if claude or antigravity:
-                if claude and reason in ("upstream-auth", "invalid-response"):
+            if claude:
+                if reason in ("upstream-auth", "invalid-response"):
                     record.pop("creditOrganization", None)
                 proxy_store_credit(record, "error", None, now, proxy_credit_reason(reason))
             if reason in PROXY_MANAGEMENT_STOP:
                 return dict(failure, optional=True)
-            if (claude or antigravity) and reason == "rate-limited":
+            if claude and reason == "rate-limited":
                 failure["holdsUsage"] = True
             record["extrasHold"] = failure
     return None
@@ -2888,7 +2713,7 @@ def proxy_report(backend, layout, now, affinity, failure=None, *, name, show_cre
     report.update(source="cliproxyapi", pool=layout["pool"], proxyStatus="connected")
     if isinstance(affinity, dict):
         report["affinity"] = affinity
-    has_usage = "weekly" in report or name == "antigravity" and (report["scoped"] or report.get("session"))
+    has_usage = "weekly" in report
     if has_usage and ages:
         report.update(status="ok", fetchedAt=min(ages), stale=any(account["state"] != "ok" for account in accounts))
     else:
@@ -3003,6 +2828,9 @@ def collect_proxy(options, now, started, eligible):
         save_state()
 
     for slot, layout in list(rosters.items()):
+        if slot == "antigravity":
+            del rosters[slot]
+            continue
         members = layout.get("members") if isinstance(layout, dict) else None
         if (not isinstance(members, dict) or not members or not isinstance(layout.get("pool"), str)
                 or not all(isinstance(record, dict) for record in members.values())):
@@ -3010,14 +2838,6 @@ def collect_proxy(options, now, started, eligible):
             state.pop("discoveredAt", None)
             continue
         for record in members.values():
-            if slot == "antigravity" and isinstance(reading := record.get("reading"), dict) and "weekly" in reading:
-                weekly = reading["weekly"]
-                if isinstance(weekly, dict) and weekly.get("label") == "Gemini" and weekly.get("period") == "week":
-                    weekly["id"] = "gemini-weekly"
-                else:
-                    # Legacy fallbacks could also misidentify the session.
-                    # Keep the poll time so the next check respects the interval.
-                    record.pop("reading")
             proxy_clock(record, "fetchedAt", now)
             proxy_clock(record, "extrasAt", now)
             if type(record.get("extrasAt")) is not int:
@@ -3193,7 +3013,7 @@ def collect_locked(fetchers, now, *, initial=(), retrying=(), rechecked=None):
             continue
         shared = anthropic_hold(cache, now) if name == "claude" else antigravity_hold(cache, now) if name == "antigravity" else 0
         if shared:
-            hold_host = "api.anthropic.com" if name == "claude" else ANTIGRAVITY_BASE_URL.split("/")[2]
+            hold_host = "api.anthropic.com" if name == "claude" else ""
             providers[name] = replay(hold({"status": "rate_limited", "retryAfter": shared,
                                            "reason": "rate-limited", "host": hold_host},
                                           now, ""), shared, now)
@@ -3643,7 +3463,14 @@ def read_starter_states():
         return {}
     if not isinstance(data, dict):
         return {}
-    return {name: record_from(data[name]) for name in STARTERS if name in data}
+    states = {}
+    for name in STARTERS:
+        if name in data:
+            record = record_from(data[name])
+            if name not in PROXY_PROVIDERS:
+                record.pop("proxyPaused", None)
+            states[name] = record
+    return states
 
 
 def switched_windows(name, value):
@@ -4308,78 +4135,61 @@ def send_antigravity(binary, wanted, groups=("gemini", "3p")):
     Gemini model and/or cheapest available Claude/GPT model) through
     `agy acp --stdio`, if wanted() still says so. As for the other starters,
     the reading five minutes later decides whether it worked."""
-    fresh_list, expired_list = antigravity_credentials(time.time())
-    candidates = fresh_list + expired_list
-    if not candidates:
-        raise Failed("signed-out")
-    targets = []
-    for cred in candidates:
-        if cred["acp"] is not None:
-            target = (cred["acp"], cred["path"] is not None)
-            if target not in targets:
-                targets.append(target)
-    if not targets:
-        targets.append((None, False))
-
-    for target_index, (acp, file_storage) in enumerate(targets):
-        deadline = time.monotonic() + PREFLIGHT_TIMEOUT
+    deadline = time.monotonic() + PREFLIGHT_TIMEOUT
+    try:
+        proc = antigravity_acp_start(binary)
+    except OSError:
+        raise NotSent("not-responding") from None
+    try:
         try:
-            proc = antigravity_acp_start(binary, acp, file_storage=file_storage)
-        except OSError:
+            antigravity_acp_call(proc, 1, "initialize", {
+                "protocolVersion": 1, "clientCapabilities": {},
+                "clientInfo": {"name": "ringside", "version": VERSION},
+            }, deadline)
+            antigravity_acp_call(proc, 2, "authenticate", {"methodId": "oauth-personal"}, deadline)
+            session = antigravity_acp_call(proc, 3, "session/new", {"cwd": str(WORK_DIR), "mcpServers": []}, deadline)
+        except AppServerError as err:
+            if ANTIGRAVITY_SIGNED_OUT.search(str(err)):
+                raise Failed("signed-out") from None
             raise NotSent("not-responding") from None
-        try:
+        except (OSError, TimeoutError, RuntimeError):
+            raise NotSent("not-responding") from None
+        if not isinstance(session, dict) or not isinstance(session.get("sessionId"), str):
+            raise NotSent("not-responding")
+        models_block = session.get("models") if isinstance(session.get("models"), dict) else {}
+        picked = antigravity_pick_models(models_block.get("availableModels"), groups)
+        if not picked:
+            raise Failed("no-model")
+        if not wanted():
+            raise SwitchedOff()
+        req_id = 4
+        sent_any = False
+        for index, (_, model_id) in enumerate(picked):
+            if index > 0 and not wanted():
+                break
+            send_deadline = time.monotonic() + SEND_TIMEOUT
             try:
-                antigravity_acp_call(proc, 1, "initialize", {
-                    "protocolVersion": 1, "clientCapabilities": {},
-                    "clientInfo": {"name": "ringside", "version": VERSION},
-                }, deadline)
-                antigravity_acp_call(proc, 2, "authenticate", {"methodId": "oauth-personal"}, deadline)
-                session = antigravity_acp_call(proc, 3, "session/new", {"cwd": str(WORK_DIR), "mcpServers": []}, deadline)
-            except AppServerError as err:
-                if ANTIGRAVITY_SIGNED_OUT.search(str(err)):
-                    if target_index + 1 < len(targets):
-                        continue
-                    raise Failed("signed-out") from None
-                raise NotSent("not-responding") from None
-            except (OSError, TimeoutError, RuntimeError):
-                raise NotSent("not-responding") from None
-            if not isinstance(session, dict) or not isinstance(session.get("sessionId"), str):
-                raise NotSent("not-responding")
-            models_block = session.get("models") if isinstance(session.get("models"), dict) else {}
-            picked = antigravity_pick_models(models_block.get("availableModels"), groups)
-            if not picked:
-                raise Failed("no-model")
-            if not wanted():
-                raise SwitchedOff()
-            req_id = 4
-            sent_any = False
-            for index, (_, model_id) in enumerate(picked):
-                if index > 0 and not wanted():
-                    break
-                send_deadline = time.monotonic() + SEND_TIMEOUT
-                try:
-                    if index == 0:
-                        sid = session["sessionId"]
-                    else:
-                        created = antigravity_acp_call(proc, req_id, "session/new",
-                                                       {"cwd": str(WORK_DIR), "mcpServers": []}, send_deadline)
-                        req_id += 1
-                        sid = created.get("sessionId") if isinstance(created, dict) else session["sessionId"]
-                    antigravity_acp_call(proc, req_id, "session/set_model",
-                                         {"sessionId": sid, "modelId": model_id}, send_deadline)
+                if index == 0:
+                    sid = session["sessionId"]
+                else:
+                    created = antigravity_acp_call(proc, req_id, "session/new",
+                                                   {"cwd": str(WORK_DIR), "mcpServers": []}, send_deadline)
                     req_id += 1
-                    sent_any = True
-                    antigravity_acp_call(proc, req_id, "session/prompt",
-                                         {"sessionId": sid, "prompt": [{"type": "text", "text": PROMPT}]}, send_deadline)
-                    req_id += 1
-                except TimeoutError:
-                    pass
-                except (OSError, AppServerError, RuntimeError):
-                    if not sent_any:
-                        raise NotSent() from None
-            return
-        finally:
-            stop_process_group(proc)
+                    sid = created.get("sessionId") if isinstance(created, dict) else session["sessionId"]
+                antigravity_acp_call(proc, req_id, "session/set_model",
+                                     {"sessionId": sid, "modelId": model_id}, send_deadline)
+                req_id += 1
+                sent_any = True
+                antigravity_acp_call(proc, req_id, "session/prompt",
+                                     {"sessionId": sid, "prompt": [{"type": "text", "text": PROMPT}]}, send_deadline)
+                req_id += 1
+            except TimeoutError:
+                pass
+            except (OSError, AppServerError, RuntimeError):
+                if not sent_any:
+                    raise NotSent() from None
+    finally:
+        stop_process_group(proc)
 
 
 # The per-provider tables are functions so that the names are looked up
