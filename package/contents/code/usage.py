@@ -188,7 +188,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-VERSION = "0.5.3"
+VERSION = "0.5.4"
 
 PROVIDERS = ("claude", "codex", "kimi", "opencode", "antigravity")
 # The providers with prepaid credits, and those whose CLI Ringside can be
