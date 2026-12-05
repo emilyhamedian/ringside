@@ -85,12 +85,12 @@ class Isolated(unittest.TestCase):
         self.enterContext(mock.patch.multiple(usage, **{name: getattr(paths, name) for name in (
             "CLAUDE_CREDENTIALS", "CODEX_AUTH", "CACHE_DIR", "CACHE_FILE", "HISTORY_FILE",
             "LOCK_FILE", "APPLETSRC", "STARTER_FILE", "STATE_DIR", "STARTER_STATE", "SWITCH_LOCK",
-            "WORK_DIR", "CODEX_MODEL_CACHE", "KIMI_HOME", "OPENCODE_DATA",
-            "ANTIGRAVITY_GEMINI_DIR", "ANTIGRAVITY_T3_DIR", "ANTIGRAVITY_IDE_DBS")}))
-        self.enterContext(mock.patch.object(usage, "ANTIGRAVITY_KEYRING", False))
+            "WORK_DIR", "CODEX_MODEL_CACHE", "KIMI_HOME", "OPENCODE_DATA")}))
         self.enterContext(mock.patch.object(usage.urllib.request, "urlopen",
                                             side_effect=AssertionError("a test reached the network")))
         self.enterContext(mock.patch.object(usage, "run_cli", side_effect=AssertionError("a test ran a CLI")))
+        self.enterContext(mock.patch.object(usage, "antigravity_cli",
+                                            side_effect=AssertionError("a test ran the agy CLI")))
         self.enterContext(mock.patch.object(usage, "find_cli", return_value=("", "")))
         self.enterContext(mock.patch.dict(usage.PROGRAMS, clear=True))
 
@@ -1452,6 +1452,7 @@ class ChosenProgram(Isolated):
 
 
 REAL_FIND_CLI = usage.find_cli
+REAL_ANTIGRAVITY_CLI = usage.antigravity_cli
 
 
 class ProviderChoice(Isolated):
@@ -1511,7 +1512,8 @@ class ProviderChoice(Isolated):
         report = json.loads(run.stdout)
         self.assertEqual({name: entry["status"] for name, entry in report["providers"].items()},
                          {"claude": "signed_out", "codex": "signed_out", "kimi": "signed_out",
-                          "opencode": "signed_out", "antigravity": "signed_out"})
+                          "opencode": "signed_out", "antigravity": "error"})
+        self.assertEqual(report["providers"]["antigravity"]["reason"], "not-installed")
         self.assertEqual(report["providers"]["claude"]["starter"], OFF)
         self.assertEqual((report["providers"]["codex"]["starter"]["enabled"],
                           report["providers"]["codex"]["starter"]["state"]), (True, "failed"))
@@ -2295,14 +2297,6 @@ selectedTimeZones=Local,America/New_York
 
 
 class AntigravityDirect(Isolated):
-    def write_token(self, path, access="ya29.fresh-token", refresh="1//refresh-token",
-                    expiry="2099-01-01T00:00:00.123456789-08:00"):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({
-            "token": {"access_token": access, "refresh_token": refresh, "expiry": expiry},
-            "auth_method": "consumer",
-        }))
-
     def test_parses_dual_group_quota_summary(self):
         report = usage.parse_antigravity(fixture("antigravity_quota.json"))
         self.assertEqual(report["weekly"]["percent"], 38)
@@ -2319,37 +2313,43 @@ class AntigravityDirect(Isolated):
                           report["extraSessions"][0]["percent"]),
                          ("3p-5h", "Claude & GPT", 44))
 
-    def test_exhausted_bucket_and_disabled_bucket_handling(self):
+    def test_exhausted_disabled_and_idle_bucket_handling(self):
         body = fixture("antigravity_quota.json")
-        body["groups"][0]["buckets"][0]["remainingFraction"] = 0
-        body["groups"][1]["buckets"][0]["disabled"] = True
+        groups = body["command"]["data"]["groups"]
+        groups[0]["buckets"][0]["remaining_fraction"] = 0
+        groups[0]["buckets"][1]["remaining_fraction"] = 1.0
+        groups[0]["buckets"][1]["reset_time"] = "1970-01-01T00:00:00Z"
+        groups[1]["buckets"][0]["disabled"] = True
+        groups[1]["buckets"][1].pop("reset_time")
+        groups[1]["buckets"][1]["remaining_fraction"] = 1.0
         report = usage.parse_antigravity(body)
         self.assertEqual(report["weekly"]["percent"], 100)
         self.assertTrue(report["weekly"]["exhausted"])
+        self.assertEqual(report["session"]["percent"], 0)
+        self.assertIsNone(report["session"]["resetsAt"])
         self.assertEqual(report["scoped"], [])
         self.assertEqual(len(report["extraSessions"]), 1)
+        self.assertIsNone(report["extraSessions"][0]["resetsAt"])
 
     def test_separate_gemini_group_does_not_supply_the_shared_quota(self):
         body = fixture("antigravity_quota.json")
-        gemini, third_party = body["groups"]
-        argon = {"displayName": "Gemini 4 Argon", "buckets": [
-            dict(gemini["buckets"][0], bucketId="gemini-argon-wtu-weekly", remainingFraction=0.1),
+        gemini, third_party = body["command"]["data"]["groups"]
+        argon = {"name": "Gemini 4 Argon", "buckets": [
+            dict(gemini["buckets"][0], id="gemini-argon-wtu-weekly", remaining_fraction=0.1),
         ]}
-        for parse in (usage.parse_antigravity, usage.proxy_backend().parse_antigravity):
-            with self.subTest(parser=parse.__module__):
-                report = parse({"groups": [argon, gemini, third_party]})
-                self.assertEqual(report["weekly"]["percent"], 38)
-                self.assertEqual(report["session"]["percent"], 14)
-                self.assertEqual([limit["id"] for limit in report["scoped"]], ["3p-weekly"])
-                self.assertNotIn("weekly", parse({"groups": [argon, third_party]}))
+        report = usage.parse_antigravity({"groups": [argon, gemini, third_party]})
+        self.assertEqual(report["weekly"]["percent"], 38)
+        self.assertEqual(report["session"]["percent"], 14)
+        self.assertEqual([limit["id"] for limit in report["scoped"]], ["3p-weekly"])
+        self.assertNotIn("weekly", usage.parse_antigravity({"groups": [argon, third_party]}))
 
     def test_missing_gemini_week_keeps_the_other_quota_scoped_and_cached(self):
         body = fixture("antigravity_quota.json")
-        gemini, third_party = body["groups"]
-        third_party["buckets"][0]["remainingFraction"] = 0
+        gemini, third_party = body["command"]["data"]["groups"]
+        third_party["buckets"][0]["remaining_fraction"] = 0
         third_party["buckets"][1]["disabled"] = True
-        now = usage.epoch_seconds(third_party["buckets"][0]["resetTime"]) - 3600
-        body["groups"] = [third_party]
+        now = usage.epoch_seconds(third_party["buckets"][0]["reset_time"]) - 3600
+        body["command"]["data"]["groups"] = [third_party]
 
         read = mock.Mock(side_effect=lambda: usage.parse_antigravity(body))
         fetchers = {"antigravity": read}
@@ -2365,7 +2365,7 @@ class AntigravityDirect(Isolated):
         read.assert_called_once()
 
         gemini["buckets"][0]["disabled"] = True
-        body["groups"] = [gemini, third_party]
+        body["command"]["data"]["groups"] = [gemini, third_party]
         partial = usage.parse_antigravity(body)
         self.assertNotIn("weekly", partial)
         self.assertEqual(partial["session"]["percent"], 14)
@@ -2385,144 +2385,86 @@ class AntigravityDirect(Isolated):
         fetch.assert_called_once()
         self.assertEqual(report["weekly"]["history"], [[now, 38]])
 
-    def test_nanosecond_expiry_and_t3_newest_mtime_discovery(self):
-        older = usage.ANTIGRAVITY_T3_DIR / "acct-old" / "antigravity-acp" / "antigravity-oauth-token"
-        newer = usage.ANTIGRAVITY_T3_DIR / "acct-new" / "antigravity-acp" / "antigravity-oauth-token"
-        self.write_token(older, access="ya29.older")
-        self.write_token(newer, access="ya29.newer")
-        os.utime(older, (1_700_000_000, 1_700_000_000))
-        os.utime(newer, (1_800_000_000, 1_800_000_000))
-        fresh_list, expired_list = usage.antigravity_credentials(1_800_000_000)
-        self.assertEqual(expired_list, [])
-        self.assertEqual([c["token"] for c in fresh_list], ["ya29.newer", "ya29.older"])
-        self.assertEqual(fresh_list[0]["acp"], (newer.parent.parent, "antigravity-acp"))
+    def test_antigravity_usage_calls_agy_usage_json_and_handles_errors(self):
+        with self.assertRaises(usage.CheckFailed) as missing:
+            usage.antigravity_usage()
+        self.assertEqual(missing.exception.reason, "not-installed")
 
-    def test_discovers_ide_sqlite_read_only_and_keyring(self):
-        import base64
-        import sqlite3
-        db = usage.ANTIGRAVITY_IDE_DBS[0]
-        db.parent.mkdir(parents=True, exist_ok=True)
-        conn = sqlite3.connect(db)
-        try:
-            conn.execute("CREATE TABLE ItemTable (key TEXT UNIQUE, value BLOB)")
-            blob = base64.b64encode(b"\x0a\x1fya29.ide-token-1234567890abcdef").decode()
-            conn.execute("INSERT INTO ItemTable VALUES ('antigravityUnifiedStateSync.oauthToken', ?)", (blob,))
-            conn.commit()
-        finally:
-            conn.close()
-        keyring_payload = json.dumps({"token": {"access_token": "ya29.keyring-tok", "expiry": "2099-01-01T00:00:00Z"}})
-        fake_run = mock.Mock(return_value=subprocess.CompletedProcess([], 0, keyring_payload.encode(), b""))
-        with mock.patch.object(usage, "ANTIGRAVITY_KEYRING", True), \
-                mock.patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus"}), \
-                mock.patch.object(usage.shutil, "which", return_value="/usr/bin/secret-tool"), \
-                mock.patch.object(usage.subprocess, "run", fake_run):
-            fresh_list, _ = usage.antigravity_credentials(1_800_000_000)
-        self.assertEqual([c["token"] for c in fresh_list], ["ya29.keyring-tok", "ya29.ide-token-1234567890abcdef"])
-        self.assertEqual(fake_run.call_args_list[0].args[0],
-                         ["/usr/bin/secret-tool", "lookup", "service", "gemini", "username", "antigravity"])
+        usage.PROGRAMS["antigravity"] = "/nonexistent/agy"
+        with mock.patch.object(usage, "find_cli", REAL_FIND_CLI), \
+                self.assertRaises(usage.CheckFailed) as broken:
+            usage.antigravity_usage()
+        self.assertEqual(broken.exception.reason, "program")
+        usage.PROGRAMS.clear()
 
-        # Falls back to service=antigravity when service=gemini/username=antigravity is absent.
-        fallback_payload = json.dumps({"token": {"access_token": "ya29.fallback-tok", "expiry": "2099-01-01T00:00:00Z"}})
-        fallback_run = mock.Mock(side_effect=[
-            subprocess.CompletedProcess([], 1, b"", b""),
-            subprocess.CompletedProcess([], 0, fallback_payload.encode(), b""),
-        ])
-        with mock.patch.object(usage, "ANTIGRAVITY_KEYRING", True), \
-                mock.patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus"}), \
-                mock.patch.object(usage.shutil, "which", return_value="/usr/bin/secret-tool"), \
-                mock.patch.object(usage.subprocess, "run", fallback_run):
-            creds = usage.antigravity_keyring_credentials(1_800_000_000)
-        self.assertEqual([c["token"] for c in creds], ["ya29.fallback-tok"])
-        self.assertEqual([call.args[0] for call in fallback_run.call_args_list], [
-            ["/usr/bin/secret-tool", "lookup", "service", "gemini", "username", "antigravity"],
-            ["/usr/bin/secret-tool", "lookup", "service", "antigravity"],
-        ])
-
-    def test_acp_environment_preserves_file_storage_for_file_backed_tokens(self):
-        with mock.patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus", "SSH_CONNECTION": "old"}):
-            file_env = usage.antigravity_acp_environment(file_storage=True)
-            keyring_env = usage.antigravity_acp_environment(file_storage=False)
-        self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", file_env)
-        self.assertEqual(file_env["SSH_CONNECTION"], "127.0.0.1 0 127.0.0.1 0")
-        self.assertEqual(keyring_env["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/tmp/bus")
-        self.assertNotIn("SSH_CONNECTION", keyring_env)
-
-    def test_gzipped_response_and_silent_acp_renewal(self):
-        import gzip
-        path = usage.ANTIGRAVITY_GEMINI_DIR / "antigravity-cli" / "antigravity-oauth-token"
-        self.write_token(path, access="ya29.stale", expiry="2020-01-01T00:00:00Z")
-
-        def renew(acp, file_storage=False):
-            self.assertEqual(acp, (usage.ANTIGRAVITY_GEMINI_DIR, "antigravity-cli"))
-            self.assertTrue(file_storage)
-            self.write_token(path, access="ya29.renewed", expiry="2099-01-01T00:00:00Z")
-            return True
-
-        compressed = gzip.compress(json.dumps(fixture("antigravity_quota.json")).encode())
-
-        class GzipResponse(io.BytesIO):
-            headers = {"Content-Encoding": "gzip"}
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                self.close()
-
-        seen = []
-
-        def fake_urlopen(request, timeout):
-            seen.append((request.full_url, request.get_method(), dict(request.header_items())))
-            return GzipResponse(compressed)
-
+        payload = json.dumps(fixture("antigravity_quota.json"))
         usage.EVENTS.clear()
-        with mock.patch.object(usage, "antigravity_refresh", side_effect=renew) as refreshed, \
-                mock.patch.object(usage.urllib.request, "urlopen", side_effect=fake_urlopen):
+        with mock.patch.object(usage, "find_cli", return_value=("/mock/agy", "")), \
+                mock.patch.object(usage, "antigravity_cli", return_value=(0, payload, "")) as asked:
             report = usage.antigravity_usage()
-        refreshed.assert_called_once_with((usage.ANTIGRAVITY_GEMINI_DIR, "antigravity-cli"), file_storage=True)
+        asked.assert_called_once_with("/mock/agy", ["usage", "--json"], usage.ANSWER_TIMEOUT)
         self.assertEqual(report["weekly"]["percent"], 38)
-        self.assertEqual(seen[0][0], usage.ANTIGRAVITY_QUOTA_URL)
-        self.assertEqual(seen[0][1], "POST")
-        self.assertEqual(seen[0][2]["Authorization"], "Bearer ya29.renewed")
-        self.assertEqual(seen[0][2]["User-agent"],
-                         "antigravity/hub/2.24.0 (aidev_client; os_type=linux; arch=x64; cl=963137146)")
-        self.assertIn("renewed", [e["kind"] for e in usage.EVENTS])
+        self.assertEqual(usage.EVENTS[-1]["kind"], "cli-usage")
 
-    def test_keyring_renewal_keeps_keyring_storage(self):
-        stale = json.dumps({"token": {"access_token": "ya29.stale-kr", "refresh_token": "1//kr",
-                                      "expiry": "2020-01-01T00:00:00Z"}})
-        fresh = json.dumps({"token": {"access_token": "ya29.fresh-kr", "refresh_token": "1//kr",
-                                      "expiry": "2099-01-01T00:00:00Z"}})
-        state = {"payload": stale}
+        with mock.patch.object(usage, "find_cli", return_value=("/mock/agy", "")), \
+                mock.patch.object(usage, "antigravity_cli",
+                                  return_value=(1, "", "Error: Please sign in to view account usage.\n")):
+            with self.assertRaises(usage.SignedOut):
+                usage.antigravity_usage()
 
-        def fake_run(argv, **kwargs):
-            return subprocess.CompletedProcess(argv, 0, state["payload"].encode(), b"")
+        with mock.patch.object(usage, "find_cli", return_value=("/mock/agy", "")), \
+                mock.patch.object(usage, "antigravity_cli",
+                                  return_value=(2, "", 'Error: unexpected argument "usage".\n')):
+            with self.assertRaises(usage.CheckFailed) as old_cli:
+                usage.antigravity_usage()
+            self.assertIn("update the agy CLI", str(old_cli.exception))
 
-        def renew(acp, file_storage=False):
-            self.assertEqual(acp, (usage.ANTIGRAVITY_GEMINI_DIR, "antigravity-cli"))
-            self.assertFalse(file_storage)
-            state["payload"] = fresh
-            return True
+        with mock.patch.object(usage, "find_cli", return_value=("/mock/agy", "")), \
+                mock.patch.object(usage, "antigravity_cli",
+                                  return_value=(2, "", "error: usage is not available with a Gemini API key\n")):
+            with self.assertRaises(usage.CheckFailed) as api_key:
+                usage.antigravity_usage()
+            self.assertIn("Gemini API key", str(api_key.exception))
 
-        with mock.patch.object(usage, "ANTIGRAVITY_KEYRING", True), \
-                mock.patch.dict(os.environ, {"DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus"}), \
-                mock.patch.object(usage.shutil, "which", return_value="/usr/bin/secret-tool"), \
-                mock.patch.object(usage.subprocess, "run", side_effect=fake_run), \
-                mock.patch.object(usage, "antigravity_refresh", side_effect=renew) as refreshed, \
-                mock.patch.object(usage, "http_json", return_value=fixture("antigravity_quota.json")) as queried:
-            report = usage.antigravity_usage()
-        refreshed.assert_called_once_with((usage.ANTIGRAVITY_GEMINI_DIR, "antigravity-cli"), file_storage=False)
-        self.assertEqual(queried.call_args.args[1]["Authorization"], "Bearer ya29.fresh-kr")
-        self.assertEqual(report["weekly"]["percent"], 38)
+        with mock.patch.object(usage, "find_cli", return_value=("/mock/agy", "")), \
+                mock.patch.object(usage, "antigravity_cli",
+                                  return_value=(1, "", "HTTP 429 Too Many Requests\n")):
+            with self.assertRaises(usage.RateLimited):
+                usage.antigravity_usage()
 
-    def test_expired_without_agy_reports_expired_and_signed_out_when_missing(self):
+        for stderr_line, reason, retryable in (
+            ("dial tcp: lookup example: no such host\n", "offline", True),
+            ("context deadline exceeded\n", "timeout", True),
+            ("quota backend is unavailable\n", "server", False),
+        ):
+            with self.subTest(reason=reason), \
+                    mock.patch.object(usage, "find_cli", return_value=("/mock/agy", "")), \
+                    mock.patch.object(usage, "antigravity_cli", return_value=(1, "", stderr_line)):
+                with self.assertRaises(usage.CheckFailed) as raised:
+                    usage.antigravity_usage()
+                self.assertEqual((raised.exception.reason, raised.exception.retryable), (reason, retryable))
+
+    def test_antigravity_cli_trims_environment_and_detects_auth_timeout(self):
+        fake_agy = self.tmp / "fake-agy.sh"
+        fake_agy.write_text(
+            "#!/bin/sh\n"
+            "printf '{\"key\":\"%s\",\"dbus\":\"%s\",\"cwd\":\"%s\"}\\n' "
+            "\"${GEMINI_API_KEY:-}\" \"${DBUS_SESSION_BUS_ADDRESS:-}\" \"$PWD\"\n"
+        )
+        fake_agy.chmod(0o755)
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": "secret-key", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/tmp/bus"}):
+            code, out, _ = REAL_ANTIGRAVITY_CLI(str(fake_agy), ["usage", "--json"], 5)
+        self.assertEqual(code, 0)
+        seen = json.loads(out)
+        self.assertEqual(seen["key"], "")
+        self.assertEqual(seen["dbus"], "unix:path=/tmp/bus")
+        self.assertEqual(seen["cwd"], str(usage.WORK_DIR))
+
+        hanging = self.tmp / "hang-agy.sh"
+        hanging.write_text("#!/bin/sh\necho 'Authentication required.' >&2\nsleep 10\n")
+        hanging.chmod(0o755)
         with self.assertRaises(usage.SignedOut):
-            usage.antigravity_usage()
-        path = usage.ANTIGRAVITY_GEMINI_DIR / "antigravity-cli" / "antigravity-oauth-token"
-        self.write_token(path, access="ya29.stale", expiry="2020-01-01T00:00:00Z")
-        with self.assertRaises(usage.CheckFailed) as raised:
-            usage.antigravity_usage()
-        self.assertEqual(raised.exception.reason, "expired")
+            REAL_ANTIGRAVITY_CLI(str(hanging), ["-p", "/credits"], 0.2)
 
     def test_find_cli_maps_antigravity_to_agy_and_extra_sessions_get_clock_zone(self):
         local_agy = Path.home() / ".local" / "bin" / "agy"

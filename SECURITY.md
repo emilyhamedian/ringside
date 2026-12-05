@@ -19,11 +19,9 @@ are the two helper scripts it runs as you:
   writes, Kimi Code's settings and sign-in in `~/.kimi-code/` and the Kimi
   Code keys OpenCode keeps in `~/.local/share/opencode/`. For OpenCode Go it
   reads, and never writes or renews, OpenCode's sign-in to the OpenCode
-  Console in the same folder. For Antigravity it reads, and never writes
-  directly, Antigravity's OAuth token from `~/.gemini/`, the desktop Secret
-  Service (via `secret-tool`, when present), Antigravity IDE's `state.vscdb`
-  (read-only) or T3 Code's Antigravity provider folder; when a token expires,
-  it asks `agy acp --stdio` to renew it without sending any prompt.
+  Console in the same folder. For Antigravity it asks the unmodified Antigravity
+  CLI (`agy usage --json` and `agy -p /credits --output-format json`), and never
+  reads Antigravity's OAuth tokens or databases directly.
 - [`ringside-info.sh`](package/contents/code/ringside-info.sh) reads `/proc`,
   `/sys` and udev. While the network popup shows your public address, it
   also runs `ip route get` every 3 seconds to see which interface you're
@@ -42,7 +40,7 @@ path as you. It only checks that it's an executable file.
 
 Nothing, until you turn on something that needs it.
 
-- **CLIProxyAPI** reads Claude, Codex, Kimi and Antigravity limits through a
+- **CLIProxyAPI** reads Claude, Codex and Kimi limits through a
   hub on your computer. Ringside sends the hub's management key only to the
   loopback address you set and trusts the process listening there. It bypasses
   HTTP proxies and disables redirects. If the hub rejects the key during a
@@ -72,23 +70,19 @@ Nothing, until you turn on something that needs it.
   organisation it belongs to only to `opencode.ai`, and only when that
   sign-in is for opencode.ai's Console. Each result is reused for five
   minutes, as for Kimi.
-- **Antigravity** sends your Antigravity sign-in only to Google's Antigravity
-  backend (`daily-cloudcode-pa.googleapis.com`). Quota checks use the
-  Antigravity hub client identity (`antigravity/hub/2.24.0`) so Google
-  includes Gemini quota buckets. Credit checks use the desktop client
-  identity (`antigravity/2.24.0 linux/amd64`). When a one-hour access token
-  expires and `agy` is installed, Ringside asks `agy acp --stdio` to run
-  `authenticate` with `--disable-telemetry` and no prompt so `agy` refreshes its own token.
+- **Antigravity** only talks to the Antigravity CLI (`agy`) on your computer
+  (`agy usage --json` for quotas and `agy -p /credits --output-format json` for
+  AI Credits), which reaches Google with `agy`'s own sign-in. Ringside never
+  reads Antigravity's OAuth tokens or contacts Google's internal APIs directly.
   Each result is reused for five minutes.
 - **Remaining credits** are checked even when hidden. Claude's balance
   needs a request to `api.anthropic.com` and Antigravity's AI Credits balance
-  needs a request to `daily-cloudcode-pa.googleapis.com`, each at most once
+  runs `agy -p /credits --output-format json`, each at most once
   every five minutes per account across all widgets, counting failed attempts.
   Ringside uses the current login without renewing it. A rate limit pauses
   both the balance and usage checks for that provider. For hub accounts,
   Ringside reads Claude's profile for the organization ID and reuses it while
-  the credential revision stays the same, and asks Google's `loadCodeAssist`
-  endpoint for Antigravity's AI Credits. Codex and Kimi return balances with
+  the credential revision stays the same. Codex and Kimi return balances with
   their limits. None of these checks sends a model request or starts a
   session.
 - **The session starter** sends "Hi" through the Claude Code, Codex, OpenCode
@@ -145,7 +139,7 @@ Nothing, until you turn on something that needs it.
   database and the `.ini` beside it that names it `ringside` while Plasma
   isn't running.
 - **The journal** gets what goes wrong: failed checks and why, the Anthropic,
-  Kimi, OpenCode or Google host or address service involved, the session starter's
+  Kimi or OpenCode host or address service involved, the session starter's
   steps, a weekly or monthly limit that resets early, a discrete GPU sleeping
   or waking, and sensors that don't answer. Never tokens, addresses, places, account names or file
   contents. Program paths show your home folder as `~`. Anyone who can read

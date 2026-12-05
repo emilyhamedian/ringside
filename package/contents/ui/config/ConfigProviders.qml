@@ -66,7 +66,6 @@ ConfigPage {
     readonly property var antigravityWindows: startable("antigravity")
     readonly property bool claudeStarterAvailable: !Limits.pooled(usageStatus.claude)
     readonly property bool codexStarterAvailable: !Limits.pooled(usageStatus.codex)
-    readonly property bool antigravityStarterAvailable: !Limits.pooled(usageStatus.antigravity)
 
     // A provider's setting, named for what its plan can start.
     function starterText(windows) {
@@ -90,6 +89,7 @@ ConfigPage {
     readonly property bool opencodeOn: enabledItems.includes("opencode")
     readonly property bool kimiOn: enabledItems.includes("kimi")
     readonly property bool antigravityOn: enabledItems.includes("antigravity")
+    readonly property bool antigravityRuns: runs("antigravity")
     readonly property bool hubChanged: !!live && (cfg_proxyUrl !== live.proxyUrl || cfg_proxyKeyFile !== live.proxyKeyFile)
     readonly property var sourceChoices: [
         { text: i18nc("@item:inlistbox usage source", "Automatic"), value: "auto" },
@@ -112,16 +112,15 @@ ConfigPage {
     }
 
     // A Program line shows only where it has something to say: a path the
-    // user chose, or a program that is needed and missing. Codex is needed
-    // to read OpenAI's limits at all; Claude and OpenCode only by their
-    // session starters.
+    // user chose, or a program that is needed and missing. Codex and
+    // Antigravity are needed to read their limits at all; Claude and OpenCode
+    // only by their session starters.
     readonly property bool codexProgramWanted: codexOn && (cfg_codexProgram !== "" || !codexRuns)
     readonly property bool claudeProgramWanted: claudeOn && (cfg_claudeProgram !== ""
                                                              || usageStatus.claude?.starter === true && !runs("claude"))
     readonly property bool opencodeProgramWanted: opencodeOn && (cfg_opencodeProgram !== ""
                                                                  || usageStatus.opencode?.starter === true && !runs("opencode"))
-    readonly property bool antigravityProgramWanted: antigravityOn && (cfg_antigravityProgram !== ""
-                                                                       || usageStatus.antigravity?.starter === true && !runs("antigravity"))
+    readonly property bool antigravityProgramWanted: antigravityOn && (cfg_antigravityProgram !== "" || !antigravityRuns)
     // Once shown, a Program line stays while the page is open, so emptying
     // the field to type another path, or to go back to automatic, doesn't
     // take it away mid-edit.
@@ -572,22 +571,11 @@ ConfigPage {
             id: antigravityHeading
             Kirigami.FormData.isSection: true
             Kirigami.FormData.label: i18nc("@title:group settings for the Antigravity item", "Antigravity")
-            visible: page.antigravityOn || page.antigravityHasLimits || page.antigravityProgramShown
-        }
-
-        SourcePicker {
-            visible: page.antigravityOn
-            provider: i18nc("@title", "Antigravity")
-            current: page.cfg_antigravityUsageSource
-            onPicked: value => page.cfg_antigravityUsageSource = value
-        }
-
-        SourceNote {
-            providerId: "antigravity"
+            visible: page.antigravityOn || page.antigravityHasLimits && page.antigravityRuns || page.antigravityProgramShown
         }
 
         QQC2.CheckBox {
-            visible: antigravityHeading.visible && page.antigravityStarterAvailable && page.antigravityWindows.length > 0
+            visible: antigravityHeading.visible && page.antigravityWindows.length > 0
             text: page.starterText(page.antigravityWindows)
             Accessible.name: i18nc("@option:check %1 is the check box's text, such as Auto start session or week", "Antigravity: %1", text)
             Accessible.description: page.antigravityWindows.length > 1
@@ -602,8 +590,9 @@ ConfigPage {
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
 
+        // Antigravity's settings wait until its program runs.
         Picker {
-            visible: page.antigravityHasLimits
+            visible: page.antigravityHasLimits && page.antigravityRuns
             Kirigami.FormData.label: i18nc("@label:listbox which per-model limit the inner ring shows, under a Claude, OpenAI or Antigravity heading", "Inner ring:")
             Accessible.name: i18nc("@label:listbox", "Antigravity inner ring")
             current: page.cfg_antigravityInnerLimit
@@ -612,7 +601,7 @@ ConfigPage {
         }
 
         Note {
-            visible: page.antigravityHasLimits
+            visible: page.antigravityHasLimits && page.antigravityRuns
             text: page.automaticLine
         }
 
@@ -622,9 +611,8 @@ ConfigPage {
             command: "agy"
             chosen: page.cfg_antigravityProgram
             found: page.program("antigravity")
-            note: i18nc("@info under Antigravity's Program", "Used to start sessions and renew an expired login. Usage is read without it.")
-            lostNote: i18nc("@info under Antigravity's Program: Not found, shown while the session starter is on",
-                            "Not in ~/.local/bin or on Plasma's PATH. Starting sessions needs it; if agy is installed elsewhere, choose it.")
+            lostNote: i18nc("@info under Antigravity's Program: Not found",
+                            "Not in ~/.local/bin or on Plasma's PATH, which leaves out what your shell adds. If agy is installed elsewhere, choose it.")
             onChoose: path => page.cfg_antigravityProgram = path
         }
 

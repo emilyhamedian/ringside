@@ -42,8 +42,7 @@ ColumnLayout {
         id: poolMonitor
         usage: FakeUsage {
             id: pooled
-            entries: ({ claude: PoolStates.example(pooled.createdAt), codex: PoolStates.example(pooled.createdAt, "codex"),
-                        antigravity: PoolStates.example(pooled.createdAt, "antigravity") })
+            entries: ({ claude: PoolStates.example(pooled.createdAt), codex: PoolStates.example(pooled.createdAt, "codex") })
         }
     }
 
@@ -58,11 +57,6 @@ ColumnLayout {
         GalleryFrame {
             label: "Codex · CLIProxyAPI with mixed periods"
             UsagePopup { monitor: poolMonitor; item: "codex" }
-        }
-
-        GalleryFrame {
-            label: "Antigravity · CLIProxyAPI"
-            UsagePopup { monitor: poolMonitor; item: "antigravity" }
         }
     }
 

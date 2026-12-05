@@ -61,10 +61,8 @@ ConfigPage {
         case "ok":
             return i18nc("@info:usagetip", "Signed in");
         case "signed_out":
-            // Kimi's limits are read with Kimi Code's sign-in or OpenCode's key;
-            // Antigravity's with Antigravity or its CLI.
+            // Kimi's limits are read with Kimi Code's sign-in or OpenCode's key.
             return id === "kimi" ? i18nc("@info:usagetip", "Not signed in to Kimi Code or OpenCode")
-                 : id === "antigravity" ? i18nc("@info:usagetip", "Not signed in to Antigravity")
                  : i18nc("@info:usagetip %1 is a command, such as claude", "Not signed in: run %1 in a terminal",
                          Providers.FACTS[id].command);
         case "error":

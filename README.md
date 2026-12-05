@@ -66,9 +66,9 @@ All AI items are disabled by default. Enable them in
 | **Codex** | [Codex CLI](https://github.com/openai/codex) login |
 | **Kimi** | [Kimi Code](https://www.kimi.com/code) login or *Kimi For Coding* key in [OpenCode](https://opencode.ai) |
 | **OpenCode Go** | [OpenCode](https://opencode.ai/docs/console/go/) Console login (`opencode auth login opencode`) |
-| **Antigravity** | [Antigravity](https://antigravity.google) login (`agy`, desktop app, IDE, or OS keyring) |
+| **Antigravity** | [Antigravity CLI](https://antigravity.google) (`agy` 1.5.22+) login |
 
-- **CLIProxyAPI:** Claude, Codex, Kimi, and Antigravity can pool accounts
+- **CLIProxyAPI:** Claude, Codex, and Kimi can pool accounts
   through a local CLIProxyAPI v8 hub (`http://127.0.0.1:8317`, management key
   at `~/.config/cliproxyapi/management.key` with `0600` permissions), falling
   back to direct logins when unavailable.

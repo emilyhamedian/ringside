@@ -100,8 +100,6 @@ KCM.SimpleKCM {
     property string cfg_codexUsageSourceDefault
     property string cfg_kimiUsageSource: "auto"
     property string cfg_kimiUsageSourceDefault
-    property string cfg_antigravityUsageSource: "auto"
-    property string cfg_antigravityUsageSourceDefault
     property string cfg_claudeProgram
     property string cfg_claudeProgramDefault
     property string cfg_codexProgram

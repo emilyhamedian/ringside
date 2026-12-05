@@ -4952,9 +4952,11 @@ TestRoot {
 
         function test_antigravitysOwnWords() {
             compare(words.providerName("antigravity"), "Antigravity");
-            compare(words.signInHint("antigravity"), "Sign in to Antigravity, or run agy in a terminal.");
-            compare(words.failureReason("antigravity", { reason: "expired", host: "", lastError: "x" }),
-                    "Antigravity's sign-in has expired. Open Antigravity to renew it.");
+            compare(words.signInHint("antigravity"), "Run agy in a terminal to sign in.");
+            compare(words.failureReason("antigravity", { reason: "not-installed", host: "", lastError: "x" }),
+                    "Plasma can't find Antigravity CLI (agy). Install it, set where it is under AI Providers, or turn Antigravity off in Panel Items.");
+            compare(words.failureReason("antigravity", { reason: "timeout", host: "", lastError: "x" }),
+                    "Antigravity didn't answer in time.");
             compare(words.failureReason("antigravity", { reason: "rate-limited", retryAt: Date.now() / 1000 + 3000 }),
                     "Google asked Ringside to wait before checking again.");
         }

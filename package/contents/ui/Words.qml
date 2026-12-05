@@ -75,13 +75,10 @@ QtObject {
     }
 
     // What to run to sign a provider in. Kimi's limits can be read with
-    // Kimi Code's own sign-in or with the key OpenCode keeps for it;
-    // Antigravity's with Antigravity or its CLI.
+    // Kimi Code's own sign-in or with the key OpenCode keeps for it.
     function signInHint(item) {
         return item === "kimi"
             ? i18nc("@info", "Sign in to Kimi Code, or connect Kimi For Coding in OpenCode.")
-            : item === "antigravity"
-            ? i18nc("@info", "Sign in to Antigravity, or run agy in a terminal.")
             : i18nc("@info %1 is a command, such as claude", "Run %1 in a terminal to sign in.", Providers.FACTS[item].command);
     }
 
@@ -293,11 +290,11 @@ QtObject {
 
     // Why a check failed, as a sentence, from the reason the helper gives
     // (see usage.py and code/report.js): the network, a server, a provider
-    // asking to wait, a Codex CLI that isn't installed or a chosen program
-    // that can't be run, a sign-in Ringside doesn't renew that has expired,
-    // an OpenCode account without Go, or the helper itself, whose own
-    // message, naming the Python error, is left to the settings page and
-    // screen readers.
+    // asking to wait, a Codex or Antigravity CLI that isn't installed or a
+    // chosen program that can't be run, a sign-in Ringside doesn't renew
+    // that has expired, an OpenCode account without Go, or the helper
+    // itself, whose own message, naming the Python error, is left to the
+    // settings page and screen readers.
     // Any other reason, another check holding the helper's lock say, gives
     // the helper's message as it is. A rate limit's end is left to the
     // next check's time, at least five minutes away.
@@ -310,7 +307,7 @@ QtObject {
             }
             break;
         case "timeout":
-            // Codex is asked through its program, which names no server.
+            // Codex and Antigravity are asked through their programs, which name no server.
             return i18nc("@info %1 is a server, such as api.anthropic.com, or a program, such as Codex", "%1 didn't answer in time.",
                          host || Providers.FACTS[item].product);
         case "server":
@@ -324,6 +321,9 @@ QtObject {
         case "not-installed":
             if (item === "codex") {
                 return i18nc("@info AI Providers and Panel Items are settings pages; OpenAI is the item's name there", "Plasma can't find Codex. Install it, set where it is under AI Providers, or turn OpenAI off in Panel Items.");
+            }
+            if (item === "antigravity") {
+                return i18nc("@info AI Providers and Panel Items are settings pages; Antigravity is the item's name there", "Plasma can't find Antigravity CLI (agy). Install it, set where it is under AI Providers, or turn Antigravity off in Panel Items.");
             }
             break;
         case "program":
