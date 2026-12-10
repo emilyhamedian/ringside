@@ -6,6 +6,8 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-10
+
 ### Changed
 
 - CLIProxyAPI accounts show their banked resets as tickets, with how long
@@ -387,7 +389,8 @@ follows [Semantic Versioning](https://semver.org/).
   and one reader per GPU is shared across widgets so a second Ringside
   doesn't keep it awake.
 
-[Unreleased]: https://github.com/emilyhamedian/ringside/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/emilyhamedian/ringside/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/emilyhamedian/ringside/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/emilyhamedian/ringside/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/emilyhamedian/ringside/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/emilyhamedian/ringside/compare/v0.5.1...v0.5.2
