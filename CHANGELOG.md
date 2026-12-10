@@ -6,6 +6,11 @@ follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- CLIProxyAPI accounts show their banked resets as tickets, with how long
+  until each expires, like a single account's popup.
+
 ## [0.5.4] - 2026-12-05
 
 ### Changed

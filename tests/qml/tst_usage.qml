@@ -2943,8 +2943,7 @@ TestRoot {
             compare(root.all(popup, child => child.visible && child.credit !== undefined).length, 2);
             verify(tickets[0].plain && !tickets[0].stacked);
             compare(tickets[0].color, Qt.rgba(0, 0, 0, 0));
-            compare(tickets[0].reading.value, root.localized("2"));
-            compare(tickets[0].expiryDetail.split("\n").length, 2);
+            compare(tickets[0].reading.slots.length, 2);
             verify(credits[0].y >= tickets[0].y + tickets[0].height);
             verify(credits[0].plain && !credits[0].stacked);
             compare(credits[0].height, Math.ceil(credits[0].reading.implicitHeight));
@@ -2961,7 +2960,7 @@ TestRoot {
             tryVerify(() => credits[0].visible && credits[1].visible);
             const expiries = entry.accounts[0].bankedResets.expires;
             popup.nowMs = (expiries[0] + 1) * 1000;
-            compare(tickets[0].reading.value, root.localized("1"));
+            compare(tickets[0].reading.slots.length, 1);
             popup.nowMs = (expiries[1] + 1) * 1000;
             verify(!tickets[0].visible && credits[0].visible, "expired tickets disappear before the next helper report");
         }
